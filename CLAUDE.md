@@ -8,6 +8,7 @@ Goal: paper-quality, honest results with the MINIMUM code.
 - Seed 42 everywhere.
 - Never modify legacy/ or archive/.
 - Every script runs from the project root: `python <script>.py ...`.
+- Always run Python via .venv (activate it first).
 - All figures go to figures/ as 300-dpi PNG + PDF, one consistent style, fixed colour per model, colour-blind-safe.
 
 ## Data conventions
