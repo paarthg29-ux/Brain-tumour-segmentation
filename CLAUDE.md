@@ -1,0 +1,28 @@
+# Brain tumour segmentation — Cross-Fusion UX-Net on BraTS 2020
+
+Goal: paper-quality, honest results with the MINIMUM code.
+
+## Rules
+- Fewest lines that do the job correctly. No unnecessary classes, no config frameworks, no registries, no logging libraries. argparse + plain PyTorch.
+- Never invent, estimate or hardcode results. Every number comes from a script's output.
+- Seed 42 everywhere.
+- Never modify legacy/ or archive/.
+- Every script runs from the project root: `python <script>.py ...`.
+- All figures go to figures/ as 300-dpi PNG + PDF, one consistent style, fixed colour per model, colour-blind-safe.
+
+## Data conventions
+- Raw data: archive/BraTS2020_TrainingData/MICCAI_BraTS2020_TrainingData/ (369 patients; BraTS20_Training_355's seg file is misnamed — handle it).
+- Inputs: FLAIR + T1ce only. 2D axial slices, centre-cropped 240 -> 192.
+- Normalisation: per-volume z-score over brain voxels (>0); background stays 0.
+- Labels (BraTS 2020 values 0,1,2,4) -> 3 overlapping binary channels: WT = {1,2,4}, TC = {1,4}, ET = {4}. Sigmoid outputs, threshold 0.5.
+- split.json: patient-level 70/15/15 train/val/test, seed 42. Every script reads it. ONLY evaluate.py touches the test set.
+
+## Files (final)
+prepare_data.py, data.py, models.py, train.py, evaluate.py, visualize.py, figures/, results/, runs/<model>/
+
+## Models (ablation ladder)
+unet | attn_unet | uxnet_concat (dual UX-Net encoders, concat fusion) | uxnet_cross (dual UX-Net encoders + cross-fusion attention = proposed)
+
+## Metrics
+Per-patient 3D Dice, IoU, HD95 (mm; BraTS spacing is 1 mm isotropic) for WT/TC/ET.
+BraTS convention: GT and prediction both empty -> Dice 1, HD95 0; exactly one empty -> Dice 0, HD95 373.13.

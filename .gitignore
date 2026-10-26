@@ -1,0 +1,11 @@
+archive/
+archive.zip
+cache/
+runs/
+*.pth
+__pycache__/
+legacy/*.pth
+.venv/
+*.pdf
+*.pptx
+!figures/**
