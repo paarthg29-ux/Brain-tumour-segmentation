@@ -23,7 +23,8 @@ Goal: paper-quality, honest results with the MINIMUM code.
 prepare_data.py, data.py, models.py, train.py, evaluate.py, visualize.py, figures/, results/, runs/<model>/
 
 ## Models (ablation ladder)
-unet | attn_unet | uxnet_concat (dual UX-Net encoders, concat fusion) | uxnet_cross (dual UX-Net encoders + cross-fusion attention = proposed)
+unet | attn_unet | uxnet_concat (dual UX-Net encoders) | uxnet_cross (dual UX-Net encoders + cross-fusion attention = proposed)
+uxnet_concat = parameter-matched concat fusion (no attention)
 
 ## Metrics
 Per-patient 3D Dice, IoU, HD95 (mm; BraTS spacing is 1 mm isotropic) for WT/TC/ET.

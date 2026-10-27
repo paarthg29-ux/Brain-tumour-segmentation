@@ -20,8 +20,8 @@ def augment(img, tgt):  # random H/V flips; per-channel intensity scale + shift 
 
 
 class TrainSlices(Dataset):
-    def __init__(self, augment=True):
-        index, ids = json.load(open('cache/index.json')), json.load(open('split.json'))['train']
+    def __init__(self, ids=None, augment=True):  # ids: train patients (default: all of split.json's train)
+        index, ids = json.load(open('cache/index.json')), ids or json.load(open('split.json'))['train']
         tumour = [(p, z) for p in ids for z, w in enumerate(index[p]['wt_pixels']) if w > 0]
         empty = [(p, z) for p in ids for z, (w, b) in enumerate(zip(index[p]['wt_pixels'], index[p]['has_brain'])) if b and w == 0]
         keep = np.random.default_rng(42).choice(len(empty), round(0.2 * len(empty)), replace=False)

@@ -108,13 +108,15 @@ class CrossFusion(nn.Module):  # FLAIR <- T1ce and T1ce <- FLAIR, concat, 1x1 co
         return self.out(torch.cat([a, b], 1)), [attn_a, attn_b]
 
 
-class ConcatFusion(nn.Module):
+class ConcatFusion(nn.Module):  # parameter-matched to CrossFusion, no attention: 1x1 conv + residual pointwise MLP
     def __init__(self, c, heads):
         super().__init__()
         self.out = nn.Conv2d(2 * c, c, 1)
+        self.mlp = nn.Sequential(nn.LayerNorm(c), nn.Linear(c, 4 * c), nn.GELU(), nn.Linear(4 * c, c))
 
     def forward(self, f, t):
-        return self.out(torch.cat([f, t], 1)), []
+        x = self.out(torch.cat([f, t], 1))
+        return x + self.mlp(x.permute(0, 2, 3, 1)).permute(0, 3, 1, 2), []
 
 
 class DualUXNet(nn.Module):
@@ -156,8 +158,10 @@ if __name__ == '__main__':
     from torch.utils.flop_counter import FlopCounterMode
     torch.manual_seed(42)
     print(f"{'model':14}{'params (M)':>11}{'GFLOPs/slice':>14}  {'output':18}{'peak GPU mem, fwd+bwd bs8 AMP':>30}")
+    params = {}
     for name in MODELS:
         m = get_model(name).cuda()
+        params[name] = sum(p.numel() for p in m.parameters()) / 1e6
         with FlopCounterMode(display=False) as fc, torch.no_grad():
             out = m.eval()(torch.zeros(1, 2, 192, 192, device='cuda'))
         torch.cuda.empty_cache()
@@ -165,9 +169,12 @@ if __name__ == '__main__':
         with torch.autocast('cuda', dtype=torch.float16):
             loss = m.train()(torch.randn(8, 2, 192, 192, device='cuda')).float().mean()
         loss.backward()
-        print(f'{name:14}{sum(p.numel() for p in m.parameters()) / 1e6:11.2f}{fc.get_total_flops() / 1e9:14.2f}  '
+        print(f'{name:14}{params[name]:11.2f}{fc.get_total_flops() / 1e9:14.2f}  '
               f'{str(tuple(out.shape)):18}{torch.cuda.max_memory_allocated() / 2**30:26.2f} GiB')
         del m, out, loss
+    pc, px = params['uxnet_concat'], params['uxnet_cross']
+    print(f'param match: uxnet_concat {pc:.3f}M vs uxnet_cross {px:.3f}M, difference {px - pc:+.3f}M ({100 * (px - pc) / px:+.2f}% of uxnet_cross)')
+    assert abs(px - pc) / px < 0.03, 'uxnet_concat and uxnet_cross params differ by >= 3%'
 
     concat, cross = get_model('uxnet_concat'), get_model('uxnet_cross').cuda()
     same = lambda m: {k for k in m.state_dict() if not k.startswith('fuse.')}
