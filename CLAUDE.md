@@ -16,6 +16,7 @@ Goal: paper-quality, honest results with the MINIMUM code.
 - Inputs: FLAIR + T1ce only. 2D axial slices, centre-cropped 240 -> 192.
 - Normalisation: per-volume z-score over brain voxels (>0); background stays 0.
 - Labels (BraTS 2020 values 0,1,2,4) -> 3 overlapping binary channels: WT = {1,2,4}, TC = {1,4}, ET = {4}. Sigmoid outputs, threshold 0.5.
+- Training samples: all train slices with tumour (WT > 0) + a fixed random 20% (seed 42) of train brain slices with no tumour.
 - split.json: patient-level 70/15/15 train/val/test, seed 42. Every script reads it. ONLY evaluate.py touches the test set.
 
 ## Files (final)

@@ -22,7 +22,7 @@ def augment(img, tgt):  # random H/V flips; per-channel intensity scale + shift 
 class TrainSlices(Dataset):
     def __init__(self, augment=True):
         index, ids = json.load(open('cache/index.json')), json.load(open('split.json'))['train']
-        tumour = [(p, z) for p in ids for z, w in enumerate(index[p]['wt_pixels']) if w >= 50]
+        tumour = [(p, z) for p in ids for z, w in enumerate(index[p]['wt_pixels']) if w > 0]
         empty = [(p, z) for p in ids for z, (w, b) in enumerate(zip(index[p]['wt_pixels'], index[p]['has_brain'])) if b and w == 0]
         keep = np.random.default_rng(42).choice(len(empty), round(0.2 * len(empty)), replace=False)
         self.samples = tumour + [empty[i] for i in sorted(keep)]
@@ -50,7 +50,7 @@ def patient_volume(pid):  # -> img [155, 2, 192, 192], target [155, 3, 192, 192]
 if __name__ == '__main__':
     torch.manual_seed(42)
     ds = TrainSlices()
-    print(f'train samples {len(ds)}: tumour (WT >= 50 px) {ds.n_tumour}, empty brain {len(ds) - ds.n_tumour}')
+    print(f'train samples {len(ds)}: tumour (WT > 0) {ds.n_tumour}, empty brain {len(ds) - ds.n_tumour}')
     x, y = next(iter(DataLoader(ds, batch_size=8, shuffle=True)))
     print(f'batch img {tuple(x.shape)} {x.dtype} range [{x.min():.2f}, {x.max():.2f}] | '
           f'target {tuple(y.shape)} {y.dtype} values {y.unique().tolist()} | positive fraction WT/TC/ET {y.mean((0, 2, 3)).tolist()}')
