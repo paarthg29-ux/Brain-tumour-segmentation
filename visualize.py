@@ -2,6 +2,7 @@
 
 python visualize.py data_sample [--patient BraTS20_Training_XXX]
 python visualize.py data_stats
+python visualize.py augment [--patient BraTS20_Training_XXX]
 """
 import argparse, json, os
 import matplotlib
@@ -25,8 +26,8 @@ def save(fig, name):
     print(f'saved figures/{name}.png + .pdf')
 
 
-def show_mri(ax, x):  # z-scored slice: background (0) black, brain windowed to its 1-99th percentile
-    lo, hi = np.percentile(x[x != 0], [1, 99])
+def show_mri(ax, x, window=None):  # z-scored slice: background (0) black, brain windowed to its 1-99th percentile
+    lo, hi = window or np.percentile(x[x != 0], [1, 99])
     ax.imshow(np.ma.masked_equal(x, 0), cmap=plt.get_cmap('gray').with_extremes(bad='black'), vmin=lo, vmax=hi)
     ax.axis('off')
 
@@ -49,6 +50,24 @@ def data_sample(args):
     save(fig, 'fig_data_sample')
 
 
+def augment(args):
+    import torch, data
+    torch.manual_seed(42)
+    pid = args.patient or json.load(open('split.json'))['train'][0]
+    z = int(np.argmax(json.load(open('cache/index.json'))[pid]['wt_pixels']))
+    img = torch.from_numpy(np.load(f'cache/{pid}_img.npy', mmap_mode='r')[z].astype(np.float32))
+    tgt = data.target(np.load(f'cache/{pid}_seg.npy', mmap_mode='r')[z])
+    window = tuple(np.percentile(img[0][img[0] != 0], [1, 99]))  # same display window for all panels
+    fig, ax = plt.subplots(1, 5, figsize=(7.5, 1.9))
+    for k, a in enumerate(ax):
+        x, y = (img, tgt) if k == 0 else data.augment(img, tgt)
+        show_mri(a, x[0].numpy(), window)
+        a.contour(y[0].numpy(), levels=[0.5], colors=REGIONS['WT'][1], linewidths=0.8)
+        a.set_title('Original' if k == 0 else f'Augmented {k}')
+    fig.suptitle(f'{pid}, axial slice {z}: FLAIR channel with WT contour', fontsize=8, color='#52514e')
+    save(fig, 'fig_augment')
+
+
 def data_stats(args):
     vol = np.array([e['vol_cc'] for e in json.load(open('cache/index.json')).values()])
     fig, ax = plt.subplots(1, 3, figsize=(7, 2.3), sharey=True)
@@ -63,7 +82,7 @@ def data_stats(args):
 
 
 if __name__ == '__main__':
-    FIGURES = {'data_sample': data_sample, 'data_stats': data_stats}
+    FIGURES = {'data_sample': data_sample, 'data_stats': data_stats, 'augment': augment}
     ap = argparse.ArgumentParser()
     ap.add_argument('figure', choices=FIGURES)
     ap.add_argument('--patient')
