@@ -27,3 +27,4 @@ unet | attn_unet | uxnet_concat (dual UX-Net encoders, concat fusion) | uxnet_cr
 ## Metrics
 Per-patient 3D Dice, IoU, HD95 (mm; BraTS spacing is 1 mm isotropic) for WT/TC/ET.
 BraTS convention: GT and prediction both empty -> Dice 1, HD95 0; exactly one empty -> Dice 0, HD95 373.13.
+evaluate.py pads predictions back to 240x240 and scores against the ORIGINAL uncropped seg from archive/ (18 out-of-brain voxels in BraTS20_Training_344 are lost by the crop and must count as misses).
