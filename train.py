@@ -1,6 +1,6 @@
 """Train one model; validates every epoch with per-patient 3D Dice on all val patients.
 
-python train.py --model uxnet_cross [--epochs 50 --bs 16 --lr 3e-4 --workers 4] [--smoke]
+python train.py --model uxnet_cross [--epochs 50 --bs 16 --lr 3e-4 --workers 3] [--smoke]
 Resumes automatically from runs/<model>/last.pth.
 """
 import argparse, json, math, os, time
@@ -56,7 +56,7 @@ if __name__ == '__main__':
     ap.add_argument('--epochs', type=int, default=50)
     ap.add_argument('--bs', type=int, default=16)
     ap.add_argument('--lr', type=float, default=3e-4)
-    ap.add_argument('--workers', type=int, default=4)
+    ap.add_argument('--workers', type=int, default=3)  # each Windows worker commits ~2 GB host RAM
     ap.add_argument('--smoke', action='store_true', help='5 train / 2 val patients, 1 epoch, runs/smoke_<model>/')
     args = ap.parse_args()
     torch.manual_seed(42)
