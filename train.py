@@ -17,22 +17,30 @@ def loss_fn(logits, y):  # BCE + soft Dice per channel over the whole batch, ave
     return F.binary_cross_entropy_with_logits(logits, y) + 1 - dice.mean()
 
 
+def aux_loss(regions, y):  # 0.2 * mean over stages of CE vs the 4-class target, nearest-downsampled to each stage
+    cls = y.sum(1, keepdim=True)  # nested WT >= TC >= ET -> 0 bg, 1 edema, 2 necrotic/non-enhancing, 3 enhancing
+    return 0.2 * sum(F.cross_entropy(r.float(), F.interpolate(cls, size=r.shape[-2:], mode='nearest')[:, 0].long())
+                     for r in regions) / len(regions)
+
+
 def train_epoch(model, dl, opt, sched):
     model.train()
-    total, n, t0 = 0.0, 0, time.time()
+    total, total_aux, n, t0 = 0.0, 0.0, 0, time.time()
     for i, (x, y) in enumerate(dl):
         if i == 5:  # steps/s measured after warm-up (workers, cuDNN autotuning)
             t0 = time.time()
         x, y = x.cuda(non_blocking=True), y.cuda(non_blocking=True)
         with torch.autocast('cuda', dtype=torch.bfloat16):
-            logits = model(x)
+            out = model(x)
+        logits, regions = out if isinstance(out, tuple) else (out, [])
         loss = loss_fn(logits.float(), y)
+        aux = aux_loss(regions, y) if regions else torch.zeros((), device=y.device)
         opt.zero_grad(set_to_none=True)
-        loss.backward()
+        (loss + aux).backward()
         opt.step()
         sched.step()
-        total, n = total + loss.item(), n + 1
-    return total / n, (n - 5) / (time.time() - t0)
+        total, total_aux, n = total + loss.item(), total_aux + aux.item(), n + 1
+    return total / n, total_aux / n, (n - 5) / (time.time() - t0)
 
 
 @torch.no_grad()
@@ -85,12 +93,12 @@ if __name__ == '__main__':
         start, best = ck['epoch'], ck['best']
         print(f'resumed from {out}/last.pth at epoch {start}, best val mean Dice {best:.4f}')
     if not os.path.exists(f'{out}/log.csv') or args.smoke:
-        open(f'{out}/log.csv', 'w').write('epoch,train_loss,val_dice_wt,val_dice_tc,val_dice_et,val_dice_mean,lr,epoch_seconds\n')
+        open(f'{out}/log.csv', 'w').write('epoch,train_loss,train_aux,val_dice_wt,val_dice_tc,val_dice_et,val_dice_mean,lr,epoch_seconds\n')
 
     for epoch in range(start, args.epochs):
         t0 = time.time()
         torch.cuda.reset_peak_memory_stats()
-        loss, rate = train_epoch(model, dl, opt, sched)
+        loss, aux, rate = train_epoch(model, dl, opt, sched)
         t_train = time.time() - t0
         if args.smoke:  # warm-up so the val timing excludes cuDNN autotuning for the val shapes
             validate(model, val_ids[:1])
@@ -103,13 +111,13 @@ if __name__ == '__main__':
         torch.save({'model': model.state_dict(), 'opt': opt.state_dict(), 'sched': sched.state_dict(),
                     'epoch': epoch + 1, 'best': best}, f'{out}/last.pth')
         sec = time.time() - t0
-        open(f'{out}/log.csv', 'a').write(f'{epoch + 1},{loss:.6f},{wt:.6f},{tc:.6f},{et:.6f},{mean:.6f},{lr:.6e},{sec:.1f}\n')
-        print(f'epoch {epoch + 1}/{args.epochs}  loss {loss:.4f}  val Dice WT {wt:.4f} TC {tc:.4f} ET {et:.4f} '
+        open(f'{out}/log.csv', 'a').write(f'{epoch + 1},{loss:.6f},{aux:.6f},{wt:.6f},{tc:.6f},{et:.6f},{mean:.6f},{lr:.6e},{sec:.1f}\n')
+        print(f'epoch {epoch + 1}/{args.epochs}  loss {loss:.4f} aux {aux:.4f}  val Dice WT {wt:.4f} TC {tc:.4f} ET {et:.4f} '
               f'mean {mean:.4f}{" *" if best == mean else ""}  lr {lr:.2e}  {sec:.0f}s (train {t_train:.0f}, val {t_val:.0f})  '
               f'peak {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB', flush=True)
 
     if args.smoke:
         steps = len(TrainSlices()) // args.bs
-        print(f'SMOKE {args.model}: loss finite {math.isfinite(loss)} | {rate:.2f} steps/s x {steps} steps -> '
+        print(f'SMOKE {args.model}: main loss {loss:.4f} finite {math.isfinite(loss)}, aux {aux:.4f} finite {math.isfinite(aux)} | {rate:.2f} steps/s x {steps} steps -> '
               f'train {steps / rate:.0f} s/epoch | val {t_val / len(val_ids):.2f} s/patient x {len(split["val"])} -> '
               f'{t_val / len(val_ids) * len(split["val"]):.0f} s/epoch | peak {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB')

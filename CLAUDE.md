@@ -23,8 +23,11 @@ Goal: paper-quality, honest results with the MINIMUM code.
 prepare_data.py, data.py, models.py, train.py, evaluate.py, visualize.py, figures/, results/, runs/<model>/
 
 ## Models (ablation ladder)
-unet | attn_unet | uxnet_concat (dual UX-Net encoders) | uxnet_cross (dual UX-Net encoders + cross-fusion attention = proposed)
-uxnet_concat = parameter-matched concat fusion (no attention)
+unet | attn_unet | uxnet_concat | uxnet_cross | uxnet_cross_ds (control: cross + region-head aux loss, unused in attention) | uxnet_cacf (proposed: category-aware cross-fusion)
+- All uxnet_* = dual UX-Net encoders (FLAIR, T1ce) with LayerScale (init 1e-6) + drop path (0 -> 0.1 over each encoder's 8 UX blocks); they differ ONLY in the fusion block and are parameter-matched (< 3%).
+- uxnet_concat = parameter-matched concat fusion (no attention).
+- Region heads (uxnet_cross_ds, uxnet_cacf): per-stage Conv1x1 -> 4 exclusive classes (bg, edema, necrotic/non-enhancing, enhancing); aux loss 0.2 x mean CE over stages.
+- Archived v1 runs (no LayerScale/drop path): runs/_v1_uxnet_concat, runs/_v1_uxnet_cross.
 
 ## Metrics
 Per-patient 3D Dice, IoU, HD95 (mm; BraTS spacing is 1 mm isotropic) for WT/TC/ET.
