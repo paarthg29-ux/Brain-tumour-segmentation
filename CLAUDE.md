@@ -27,6 +27,7 @@ unet | attn_unet | uxnet_concat | uxnet_cross | uxnet_cross_ds (control: cross +
 - All uxnet_* = dual UX-Net encoders (FLAIR, T1ce) with LayerScale (init 1e-6) + drop path (0 -> 0.1 over each encoder's 8 UX blocks); they differ ONLY in the fusion block and are parameter-matched (< 3%).
 - uxnet_concat = parameter-matched concat fusion (no attention).
 - Region heads (uxnet_cross_ds, uxnet_cacf): per-stage Conv1x1 -> 4 exclusive classes (bg, edema, necrotic/non-enhancing, enhancing); aux loss 0.2 x mean CE over stages.
+- uxnet_cacf uses gradient checkpointing in fusion blocks (memory only; numerically identical).
 - Archived v1 runs (no LayerScale/drop path): runs/_v1_uxnet_concat, runs/_v1_uxnet_cross.
 
 ## Metrics

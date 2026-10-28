@@ -3,6 +3,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.checkpoint import checkpoint
 
 
 # ---------- U-Net / Attention U-Net (ported from legacy/) ----------
@@ -92,17 +93,25 @@ class CrossAttention(nn.Module):  # channel-wise cross-attention A <- B: Q from 
         self.heads, self.norm_a, self.norm_b = heads, LN2d(c), LN2d(c)
         self.q = nn.Sequential(nn.Conv2d(c, c, 1), nn.Conv2d(c, c, 3, padding=1, groups=c))
         self.kv = nn.Sequential(nn.Conv2d(c, 2 * c, 1), nn.Conv2d(2 * c, 2 * c, 3, padding=1, groups=2 * c))
-        self.temperature = nn.Parameter(torch.ones(cats, heads, 1, 1))  # per category, per head
+        self.temperature = nn.Parameter(torch.ones(heads, 1, cats, 1))  # per head, per category
         self.proj = nn.Conv2d(c, c, 1)
 
     def forward(self, a, b, p=None):  # p: [B, K, H, W] category probabilities; None = one category covering everything
         B, C, H, W = a.shape
+        h, c, N = self.heads, C // self.heads, H * W
         q, (k, v) = self.q(self.norm_a(a)), self.kv(self.norm_b(b)).chunk(2, 1)
-        q, k, v = (t.reshape(B, 1, self.heads, C // self.heads, H * W) for t in (q, k, v))
-        pk = 1 if p is None else p.flatten(2)[:, :, None, None]  # [B, K, 1, 1, HW], broadcast over channels
-        attn = (F.normalize(q * pk, dim=-1) @ F.normalize(k * pk, dim=-1).transpose(-2, -1) * self.temperature).softmax(-1)
-        o = ((attn @ v) * pk).sum(1)  # sum_k P_k * (A_k @ V) -> [B, heads, C/h, HW]
-        return self.proj(o.reshape(B, C, H, W)) + a, attn  # attn: [B, K, heads, C/h, C/h]
+        q, k, v = (t.reshape(B, h, c, N) for t in (q, k, v))
+        p = (a.new_ones(B, 1, N) if p is None else p.flatten(2)).to(q.dtype)  # [B, K, N]
+        K, p2 = p.shape[1], p.square()
+        # A_k = softmax(norm(Q*P_k) @ norm(K*P_k)^T * tau_k), all K categories batched, without materialising Q*P_k:
+        # (Q*P_k)(K*P_k)^T = Q (K*P_k^2)^T  and  ||X*P_k||^2 = X^2 @ P_k^2 (norms over N, clamped like F.normalize)
+        norm = lambda x: (x.square().reshape(B, h * c, N) @ p2.transpose(1, 2)).sqrt().clamp_min(1e-12).reshape(B, h, c, K)
+        kp = (k[:, :, None] * p2[:, None, :, None]).reshape(B, h, K * c, N)
+        attn = (q @ kp.transpose(-2, -1)).reshape(B, h, c, K, c)  # [B, heads, i, k, j]
+        attn = (attn / (norm(q)[..., None] * norm(k).transpose(-1, -2)[:, :, None]) * self.temperature).softmax(-1)
+        # sum_k P_k * (A_k @ V) = sum_k A_k @ (V*P_k): one matmul over the stacked (k, j) axis
+        o = attn.reshape(B, h, c, K * c) @ (v[:, :, None] * p[:, None, :, None]).reshape(B, h, K * c, N)
+        return self.proj(o.reshape(B, C, H, W)) + a, attn.permute(0, 3, 1, 2, 4)  # attn: [B, K, heads, C/h, C/h]
 
 
 class CrossFusion(nn.Module):  # FLAIR <- T1ce and T1ce <- FLAIR, concat, 1x1 conv; 'cross_ds'/'cacf' add a region head
@@ -142,12 +151,13 @@ class DualUXNet(nn.Module):  # fusion: concat | cross | cross_ds | cacf
         self.decs = nn.ModuleList(ResBlock(2 * D[i], D[i]) for i in reversed(range(4)))
         self.head = nn.Conv2d(32, 3, 1)
         self.keep_attn, self.last_attn, self.last_p = False, [], []
+        self.checkpoint = fusion == 'cacf'  # recompute fusion blocks in backward: memory only, numerically identical
 
     def forward(self, x):  # -> logits, or (logits, [region logits per stage]) in training mode for region-head models
         f, t, skips, attn, regions = x[:, :1], x[:, 1:], [self.e0(x)], [], []
         for enc_f, enc_t, fuse in zip(self.enc_f, self.enc_t, self.fuse):
             f, t = enc_f(f), enc_t(t)
-            e, r, a = fuse(f, t)
+            e, r, a = checkpoint(fuse, f, t, use_reentrant=False) if self.checkpoint and self.training else fuse(f, t)
             skips.append(e)
             attn += a
             regions += [] if r is None else [r]
