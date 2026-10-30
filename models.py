@@ -141,24 +141,25 @@ class ConcatFusion(nn.Module):  # parameter-matched to CrossFusion, no attention
 
 
 class DualNet(nn.Module):  # FLAIR / T1ce encoders (no weight sharing), a fusion block at every encoder stage, U-Net decoder
-    def __init__(self, enc_f, enc_t, fusion, C, heads, e0, dec_block):  # e0: optional factory for an extra full-res skip
-        super().__init__()
+    def __init__(self, enc_f, enc_t, fusion, C, heads, e0, dec_block):  # fusion: one mode, or one per stage; e0: optional
+        super().__init__()                                                # factory for an extra full-res skip
         self.enc_f, self.enc_t, self.C, self.heads = enc_f, enc_t, C, heads
-        self.fuse = nn.ModuleList(ConcatFusion(c) if fusion == 'concat' else CrossFusion(c, h, fusion) for c, h in zip(C, heads))
+        modes = [fusion] * len(C) if isinstance(fusion, str) else fusion
+        self.fuse = nn.ModuleList(ConcatFusion(c) if mode == 'concat' else CrossFusion(c, h, mode) for c, h, mode in zip(C, heads, modes))
         self.e0 = e0() if e0 else None  # built here so the seeded init order is enc_f, enc_t, fuse, e0, ups, decs, head
         D = ((32,) if e0 else ()) + C  # skip channels, shallow -> deep
         self.ups = nn.ModuleList(nn.ConvTranspose2d(D[i + 1], D[i], 2, 2) for i in reversed(range(len(D) - 1)))
         self.decs = nn.ModuleList(dec_block(2 * D[i], D[i]) for i in reversed(range(len(D) - 1)))
         self.head = nn.Conv2d(D[0], 3, 1)
         self.keep_attn, self.last_attn, self.last_p = False, [], []
-        self.checkpoint = fusion == 'cacf'  # recompute fusion blocks in backward: memory only, numerically identical
 
     def forward(self, x):  # -> logits, or (logits, [region logits per stage]) in training mode for region-head models
         f, t, attn, regions = x[:, :1], x[:, 1:], [], []
         skips = [] if self.e0 is None else [self.e0(x)]
         for enc_f, enc_t, fuse in zip(self.enc_f, self.enc_t, self.fuse):
             f, t = enc_f(f), enc_t(t)
-            e, r, a = checkpoint(fuse, f, t, use_reentrant=False) if self.checkpoint and self.training else fuse(f, t)
+            ckpt = self.training and getattr(fuse, 'mode', None) == 'cacf'  # recompute cacf blocks in backward: memory only
+            e, r, a = checkpoint(fuse, f, t, use_reentrant=False) if ckpt else fuse(f, t)
             skips.append(e)
             attn += a
             regions += [] if r is None else [r]
@@ -176,10 +177,11 @@ class DualUXNet(DualNet):  # Tang et al. 2025 adapted to 2D; fusion: concat | cr
 
 
 class DualUNet(DualNet):  # U-Net DoubleConv encoders, fused at all 5 levels (192 ... 12, level 5 = bottleneck)
-    def __init__(self, fusion='cross', C=(32, 64, 128, 256, 512), heads=(1, 1, 2, 4, 8)):
+    def __init__(self, fusion='cross', C=(32, 64, 128, 256, 512), heads=(None, 1, 2, 4, 8)):
         enc = lambda: nn.ModuleList(nn.Sequential(*([nn.MaxPool2d(2)] if i else []), double_conv(C[i - 1] if i else 1, C[i]))
                                     for i in range(len(C)))
-        super().__init__(enc(), enc(), fusion, C, heads, None, double_conv)
+        # level 1 fused by concatenation, as in Tang et al. eq. 20 (full-resolution input skip); cross-modal fusion at levels 2-5
+        super().__init__(enc(), enc(), ['concat'] + [fusion] * (len(C) - 1), C, heads, None, double_conv)
 
 
 MODELS = {'unet': lambda: UNet(), 'attn_unet': lambda: UNet(attention=True),
@@ -225,7 +227,8 @@ if __name__ == '__main__':
         assert all(same(m) == same(ms[ref]) for m in ms.values()), f'{fam} variants differ outside the fusion blocks'
         print(f'{", ".join(names)}: identical parameters outside fuse.* -> differ only in the fusion block')
         for n, m in ms.items():
-            out, sizes = m.train()(x), [(2, 4, s0 >> i, s0 >> i) for i in range(len(m.C))]
+            xf = [isinstance(f, CrossFusion) for f in m.fuse]  # stages with cross / cross_ds / cacf fusion
+            out, sizes = m.train()(x), [(2, 4, s0 >> i, s0 >> i) for i in range(len(m.C)) if xf[i]]
             assert isinstance(out, tuple) == n.endswith(('cross_ds', 'cacf')), f'{n}: wrong training output type'
             if isinstance(out, tuple):
                 assert [tuple(r.shape) for r in out[1]] == sizes, f'{n}: region logit shapes'
@@ -239,9 +242,10 @@ if __name__ == '__main__':
                 m.keep_attn = True
                 assert m(x).shape == (2, 3, 192, 192), 'eval mode must return logits only'
             cats, shapes = 4 if n.endswith('cacf') else 1, [tuple(a.shape) for a in m.last_attn]
-            assert shapes == [(2, cats, h, c // h, c // h) for c, h in zip(m.C, m.heads) for _ in range(2)], shapes
+            assert shapes == [(2, cats, h, c // h, c // h) for c, h, x_ in zip(m.C, m.heads, xf) if x_ for _ in range(2)], shapes
             assert all(torch.allclose(a.sum(-1), torch.ones(())) for a in m.last_attn), 'attention rows do not sum to 1'
-            print(f'{n}: {len(shapes)} attention tensors (2 directions x {len(m.C)} stages), {cats} matrices each, rows sum to 1')
+            print(f'{n}: fusion per stage {["cross-type" if x_ else "concat" for x_ in xf]}; {len(shapes)} attention tensors '
+                  f'(2 directions x {sum(xf)} stages), {cats} matrices each, rows sum to 1')
             if cats == 4:
                 assert [tuple(p.shape) for p in m.last_p] == sizes and all(torch.allclose(p.sum(1), torch.ones(())) for p in m.last_p)
                 print(f'{n}: P stored for {len(sizes)} stages {[s[2] for s in sizes]}, sums to 1 over the 4 categories')
