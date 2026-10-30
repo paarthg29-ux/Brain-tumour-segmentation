@@ -1,0 +1,8 @@
+{
+ "unet": 50,
+ "attn_unet": 300,
+ "uxnet_concat": 500,
+ "uxnet_cross": 300,
+ "uxnet_cross_ds": 500,
+ "uxnet_cacf": 500
+}
