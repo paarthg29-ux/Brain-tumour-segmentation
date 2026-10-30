@@ -28,6 +28,8 @@ unet | attn_unet | uxnet_concat | uxnet_cross | uxnet_cross_ds (control: cross +
 - uxnet_concat = parameter-matched concat fusion (no attention).
 - Region heads (uxnet_cross_ds, uxnet_cacf): per-stage Conv1x1 -> 4 exclusive classes (bg, edema, necrotic/non-enhancing, enhancing); aux loss 0.2 x mean CE over stages.
 - uxnet_cacf uses gradient checkpointing in fusion blocks (memory only; numerically identical).
+- dual_unet_concat | dual_unet_cross | dual_unet_cacf = fusion ablation on a U-Net backbone: two U-Net DoubleConv encoders (FLAIR, T1ce; features 32-512), the same concat / cross / cacf fusion blocks at all 5 levels (heads 1,1,2,4,8; cacf region heads + aux loss + checkpointing as in uxnet_cacf), standard U-Net decoder. Differ ONLY in the fusion block; parameter-matched (< 3%).
+- unet_wide = capacity control: the plain U-Net with widths (46, 92, 184, 368) + bottleneck 736, params within 5% of dual_unet_*.
 - Archived v1 runs (no LayerScale/drop path): runs/_v1_uxnet_concat, runs/_v1_uxnet_cross.
 
 ## Metrics

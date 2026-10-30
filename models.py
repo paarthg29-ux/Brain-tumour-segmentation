@@ -140,21 +140,22 @@ class ConcatFusion(nn.Module):  # parameter-matched to CrossFusion, no attention
         return x + self.mlp(x.permute(0, 2, 3, 1)).permute(0, 3, 1, 2), None, []
 
 
-class DualUXNet(nn.Module):  # fusion: concat | cross | cross_ds | cacf
-    def __init__(self, fusion='cross', C=(48, 96, 192, 384), heads=(1, 2, 4, 8)):
+class DualNet(nn.Module):  # FLAIR / T1ce encoders (no weight sharing), a fusion block at every encoder stage, U-Net decoder
+    def __init__(self, enc_f, enc_t, fusion, C, heads, e0, dec_block):  # e0: optional factory for an extra full-res skip
         super().__init__()
-        self.enc_f, self.enc_t = ux_encoder(C), ux_encoder(C)  # FLAIR / T1ce, no weight sharing
+        self.enc_f, self.enc_t, self.C, self.heads = enc_f, enc_t, C, heads
         self.fuse = nn.ModuleList(ConcatFusion(c) if fusion == 'concat' else CrossFusion(c, h, fusion) for c, h in zip(C, heads))
-        self.e0 = ResBlock(2, 32)  # full-resolution skip from the raw inputs (paper eq. 20)
-        D = (32,) + C  # channels of e0..e4
-        self.ups = nn.ModuleList(nn.ConvTranspose2d(D[i + 1], D[i], 2, 2) for i in reversed(range(4)))
-        self.decs = nn.ModuleList(ResBlock(2 * D[i], D[i]) for i in reversed(range(4)))
-        self.head = nn.Conv2d(32, 3, 1)
+        self.e0 = e0() if e0 else None  # built here so the seeded init order is enc_f, enc_t, fuse, e0, ups, decs, head
+        D = ((32,) if e0 else ()) + C  # skip channels, shallow -> deep
+        self.ups = nn.ModuleList(nn.ConvTranspose2d(D[i + 1], D[i], 2, 2) for i in reversed(range(len(D) - 1)))
+        self.decs = nn.ModuleList(dec_block(2 * D[i], D[i]) for i in reversed(range(len(D) - 1)))
+        self.head = nn.Conv2d(D[0], 3, 1)
         self.keep_attn, self.last_attn, self.last_p = False, [], []
         self.checkpoint = fusion == 'cacf'  # recompute fusion blocks in backward: memory only, numerically identical
 
     def forward(self, x):  # -> logits, or (logits, [region logits per stage]) in training mode for region-head models
-        f, t, skips, attn, regions = x[:, :1], x[:, 1:], [self.e0(x)], [], []
+        f, t, attn, regions = x[:, :1], x[:, 1:], [], []
+        skips = [] if self.e0 is None else [self.e0(x)]
         for enc_f, enc_t, fuse in zip(self.enc_f, self.enc_t, self.fuse):
             f, t = enc_f(f), enc_t(t)
             e, r, a = checkpoint(fuse, f, t, use_reentrant=False) if self.checkpoint and self.training else fuse(f, t)
@@ -163,15 +164,30 @@ class DualUXNet(nn.Module):  # fusion: concat | cross | cross_ds | cacf
             regions += [] if r is None else [r]
         if self.keep_attn:
             self.last_attn, self.last_p = [a.detach() for a in attn], [r.softmax(1).detach() for r in regions]
-        d = skips.pop()  # d4 = e4
+        d = skips.pop()  # deepest fused stage
         for up, dec in zip(self.ups, self.decs):
             d = dec(torch.cat([skips.pop(), up(d)], 1))
         return (self.head(d), regions) if regions and self.training else self.head(d)
 
 
+class DualUXNet(DualNet):  # Tang et al. 2025 adapted to 2D; fusion: concat | cross | cross_ds | cacf
+    def __init__(self, fusion='cross', C=(48, 96, 192, 384), heads=(1, 2, 4, 8)):
+        super().__init__(ux_encoder(C), ux_encoder(C), fusion, C, heads, lambda: ResBlock(2, 32), ResBlock)  # e0: paper eq. 20
+
+
+class DualUNet(DualNet):  # U-Net DoubleConv encoders, fused at all 5 levels (192 ... 12, level 5 = bottleneck)
+    def __init__(self, fusion='cross', C=(32, 64, 128, 256, 512), heads=(1, 1, 2, 4, 8)):
+        enc = lambda: nn.ModuleList(nn.Sequential(*([nn.MaxPool2d(2)] if i else []), double_conv(C[i - 1] if i else 1, C[i]))
+                                    for i in range(len(C)))
+        super().__init__(enc(), enc(), fusion, C, heads, None, double_conv)
+
+
 MODELS = {'unet': lambda: UNet(), 'attn_unet': lambda: UNet(attention=True),
           'uxnet_concat': lambda: DualUXNet('concat'), 'uxnet_cross': lambda: DualUXNet('cross'),
-          'uxnet_cross_ds': lambda: DualUXNet('cross_ds'), 'uxnet_cacf': lambda: DualUXNet('cacf')}
+          'uxnet_cross_ds': lambda: DualUXNet('cross_ds'), 'uxnet_cacf': lambda: DualUXNet('cacf'),
+          'dual_unet_concat': lambda: DualUNet('concat'), 'dual_unet_cross': lambda: DualUNet('cross'),
+          'dual_unet_cacf': lambda: DualUNet('cacf'),
+          'unet_wide': lambda: UNet(feats=(46, 92, 184, 368))}  # capacity control: base width 46 -> params ~ dual_unet_cacf
 
 
 def get_model(name):
@@ -196,36 +212,41 @@ if __name__ == '__main__':
         print(f'{name:16}{params[name]:11.3f}{fc.get_total_flops() / 1e9:14.2f}  '
               f'{str(tuple(out.shape)):18}{torch.cuda.max_memory_allocated() / 2**30:28.2f} GiB')
         del m, out, y
-    ux = [n for n in MODELS if n.startswith('uxnet')]
-    for n in ux:
-        print(f"param match: {n:16}{params[n]:.4f}M  vs uxnet_cacf {100 * (params[n] - params['uxnet_cacf']) / params['uxnet_cacf']:+.2f}%")
-    spread = max(params[n] for n in ux) / min(params[n] for n in ux) - 1
-    assert spread < 0.03, f'UX variants differ by {100 * spread:.2f}% params (>= 3%)'
-    print(f'largest param gap between UX variants: {100 * spread:.2f}% (< 3%)')
-
-    ms = {n: get_model(n) for n in ux}
-    same = lambda m: {k for k in m.state_dict() if not k.startswith('fuse.')}
-    assert all(same(ms[n]) == same(ms['uxnet_cross']) for n in ux), 'UX variants differ outside the fusion blocks'
-    print(f'{", ".join(ux)}: identical parameters outside fuse.* -> differ only in the fusion block')
-    C, H, x = (48, 96, 192, 384), (1, 2, 4, 8), torch.randn(2, 2, 192, 192, device='cuda')
-    for n in ux:
-        m = ms[n].cuda()
-        regions = m.train()(x)
-        assert isinstance(regions, tuple) == (n in ('uxnet_cross_ds', 'uxnet_cacf')), f'{n}: wrong training output type'
-        if isinstance(regions, tuple):
-            assert [tuple(r.shape) for r in regions[1]] == [(2, 4, 96 // 2**i, 96 // 2**i) for i in range(4)]
-    print('training output: (logits, 4 region logits [B, 4, 96/48/24/12]) for uxnet_cross_ds and uxnet_cacf; logits only otherwise')
-    for n, cats in (('uxnet_cross', 1), ('uxnet_cacf', 4)):
-        m = ms[n].eval()
-        with torch.no_grad():
-            m(x)
-            assert m.last_attn == [], 'attention stored although keep_attn is False'
-            m.keep_attn = True
-            assert m(x).shape == (2, 3, 192, 192), 'eval mode must return logits only'
-        shapes = [tuple(a.shape) for a in m.last_attn]
-        assert shapes == [(2, cats, h, c // h, c // h) for c, h in zip(C, H) for _ in range(2)], shapes
-        assert all(torch.allclose(a.sum(-1), torch.ones(())) for a in m.last_attn), 'attention rows do not sum to 1'
-        print(f'{n}: {len(shapes)} attention tensors (2 directions x 4 stages), {cats} matrices each, rows sum to 1, shapes {shapes}')
-    assert [tuple(p.shape) for p in ms['uxnet_cacf'].last_p] == [(2, 4, 96 // 2**i, 96 // 2**i) for i in range(4)]
-    assert all(torch.allclose(p.sum(1), torch.ones(())) for p in ms['uxnet_cacf'].last_p), 'P does not sum to 1'
-    print(f"uxnet_cacf: P stored for 4 stages, shapes {[tuple(p.shape) for p in ms['uxnet_cacf'].last_p]}, sums to 1 over the 4 categories")
+    x = torch.randn(2, 2, 192, 192, device='cuda')
+    for fam, ref, s0 in (('uxnet', 'uxnet_cacf', 96), ('dual_unet', 'dual_unet_cacf', 192)):  # s0: first fused resolution
+        names = [n for n in MODELS if n.startswith(fam)]
+        for n in names:
+            print(f'param match: {n:17}{params[n]:.4f}M  vs {ref} {100 * (params[n] - params[ref]) / params[ref]:+.2f}%')
+        spread = max(params[n] for n in names) / min(params[n] for n in names) - 1
+        assert spread < 0.03, f'{fam} variants differ by {100 * spread:.2f}% params (>= 3%)'
+        print(f'largest param gap between {fam} variants: {100 * spread:.2f}% (< 3%)')
+        ms = {n: get_model(n).cuda() for n in names}
+        same = lambda m: {k for k in m.state_dict() if not k.startswith('fuse.')}
+        assert all(same(m) == same(ms[ref]) for m in ms.values()), f'{fam} variants differ outside the fusion blocks'
+        print(f'{", ".join(names)}: identical parameters outside fuse.* -> differ only in the fusion block')
+        for n, m in ms.items():
+            out, sizes = m.train()(x), [(2, 4, s0 >> i, s0 >> i) for i in range(len(m.C))]
+            assert isinstance(out, tuple) == n.endswith(('cross_ds', 'cacf')), f'{n}: wrong training output type'
+            if isinstance(out, tuple):
+                assert [tuple(r.shape) for r in out[1]] == sizes, f'{n}: region logit shapes'
+                print(f'{n}: training output = (logits, {len(out[1])} region logits {[s[2] for s in sizes]})')
+            if n.endswith('concat'):
+                continue
+            m.eval()
+            with torch.no_grad():
+                m(x)
+                assert m.last_attn == [], 'attention stored although keep_attn is False'
+                m.keep_attn = True
+                assert m(x).shape == (2, 3, 192, 192), 'eval mode must return logits only'
+            cats, shapes = 4 if n.endswith('cacf') else 1, [tuple(a.shape) for a in m.last_attn]
+            assert shapes == [(2, cats, h, c // h, c // h) for c, h in zip(m.C, m.heads) for _ in range(2)], shapes
+            assert all(torch.allclose(a.sum(-1), torch.ones(())) for a in m.last_attn), 'attention rows do not sum to 1'
+            print(f'{n}: {len(shapes)} attention tensors (2 directions x {len(m.C)} stages), {cats} matrices each, rows sum to 1')
+            if cats == 4:
+                assert [tuple(p.shape) for p in m.last_p] == sizes and all(torch.allclose(p.sum(1), torch.ones(())) for p in m.last_p)
+                print(f'{n}: P stored for {len(sizes)} stages {[s[2] for s in sizes]}, sums to 1 over the 4 categories')
+        del ms
+    for n in [n for n in MODELS if n.startswith('dual_unet')]:
+        rel = (params['unet_wide'] - params[n]) / params[n]
+        assert abs(rel) < 0.05, f'unet_wide vs {n}: {100 * rel:+.2f}% (>= 5%)'
+        print(f'capacity control: unet_wide {params["unet_wide"]:.4f}M vs {n} {params[n]:.4f}M: {100 * rel:+.2f}% (< 5%)')
