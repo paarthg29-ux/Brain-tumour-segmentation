@@ -1,11 +1,13 @@
 """Per-patient 3D evaluation on the ORIGINAL uncropped labels + ET post-processing + efficiency + Wilcoxon (Holm).
 
-python evaluate.py [--split val|test] [--models unet attn_unet ...]
--> results/<split>/per_patient.csv, summary.csv, et_analysis.csv, wilcoxon.csv (+ .tex tables for test)
+python evaluate.py [--split val|test] [--models unet attn_unet ...] [--ref dual_unet_cacf]
+-> results/<split>/per_patient.csv, summary.csv, et_analysis.csv, wilcoxon.csv, [seeds.csv] (+ .tex tables for test)
 ET post-processing: a predicted ET with total volume < T voxels is removed. T per model is chosen on val only
 (best mean ET Dice over ET_T), saved to results/val/et_threshold.json and reused unchanged by --split test.
+Seeds: runs/<model>/ is seed 42; extra runs/<model>_s<seed>/ are evaluated too and summarised in seeds.csv
+(per-seed means + mean +- std across seeds). All other tables use seed 42 only.
 """
-import argparse, json, os, time
+import argparse, glob, json, os, re, time
 import nibabel as nib
 import numpy as np
 import pandas as pd
@@ -18,7 +20,7 @@ from models import MODELS, get_model
 from prepare_data import C, files
 
 NAMES, HD_MAX = ('WT', 'TC', 'ET'), 373.13  # HD_MAX = diagonal of the 240 x 240 x 155 volume (mm)
-REF, ET_T = 'uxnet_cacf', (0, 50, 100, 200, 300, 500)  # Wilcoxon reference model; candidate ET thresholds (voxels)
+ET_T = (0, 50, 100, 200, 300, 500)  # candidate ET thresholds (voxels)
 
 
 def scores(p, g):  # bool [155, 240, 240] -> dice, iou, hd95 with the BraTS empty-mask convention
@@ -76,6 +78,14 @@ def holm(p):  # Holm-Bonferroni adjusted p-values
     return adj
 
 
+def seed_table(df):  # per (et_pp, model, region): per-seed patient means, then mean +- std across seeds
+    per_seed = df.groupby(['et_pp', 'model', 'region', 'seed'], sort=False)[['dice', 'hd95']].mean().reset_index()
+    agg = per_seed.groupby(['et_pp', 'model', 'region'], sort=False).agg(
+        n_seeds=('seed', 'nunique'), seeds=('seed', lambda s: ' '.join(map(str, sorted(s)))), dice_mean=('dice', 'mean'),
+        dice_std=('dice', 'std'), hd95_mean=('hd95', 'mean'), hd95_std=('hd95', 'std')).reset_index()
+    return per_seed, agg[agg.n_seeds > 1]
+
+
 def write_tex(summ, wil, out):
     for pp, s in summ.groupby('et_pp'):
         t = {}
@@ -93,7 +103,9 @@ if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('--split', choices=('val', 'test'), default='val')
     ap.add_argument('--models', nargs='+', choices=MODELS, default=list(MODELS))
+    ap.add_argument('--ref', choices=MODELS, default='dual_unet_cacf', help='Wilcoxon: this model vs each other model')
     args = ap.parse_args()
+    REF = args.ref
     torch.manual_seed(42)
     torch.backends.cudnn.benchmark = True
     out = f'results/{args.split}'
@@ -108,19 +120,24 @@ if __name__ == '__main__':
 
     rows, eff = [], []
     for name in args.models:
-        t0 = time.time()
-        m = get_model(name).cuda().eval()
-        m.load_state_dict(torch.load(f'runs/{name}/best.pth'))
-        for pid in ids:
-            pred, gt = predict(m, pid).cpu(), gts[pid]
-            for k, region in enumerate(NAMES):
-                d, iou, hd = scores(pred[k], gt[k])
-                rows.append(dict(model=name, patient=pid, region=region, dice=d, iou=iou, hd95=hd,
-                                 gt_voxels=int(gt[k].sum()), pred_voxels=int(pred[k].sum())))
-        params, gflops, ms, tput = efficiency(m)
-        eff.append(dict(model=name, params_m=params, gflops=gflops, latency_ms=ms, throughput=tput))
-        print(f'{name}: {len(ids)} patients in {time.time() - t0:.0f}s', flush=True)
-    raw = pd.DataFrame(rows)
+        extra = sorted((int(mt.group(1)), d) for d in glob.glob(f'runs/{name}_s*')
+                       if (mt := re.fullmatch(rf'{re.escape(name)}_s(\d+)', os.path.basename(d))))
+        for seed, run in [(42, f'runs/{name}')] + extra:
+            t0 = time.time()
+            m = get_model(name).cuda().eval()
+            m.load_state_dict(torch.load(f'{run}/best.pth'))
+            for pid in ids:
+                pred, gt = predict(m, pid).cpu(), gts[pid]
+                for k, region in enumerate(NAMES):
+                    d, iou, hd = scores(pred[k], gt[k])
+                    rows.append(dict(model=name, seed=seed, patient=pid, region=region, dice=d, iou=iou, hd95=hd,
+                                     gt_voxels=int(gt[k].sum()), pred_voxels=int(pred[k].sum())))
+            if seed == 42:
+                params, gflops, ms, tput = efficiency(m)
+                eff.append(dict(model=name, params_m=params, gflops=gflops, latency_ms=ms, throughput=tput))
+            print(f'{name} (seed {seed}, {run}): {len(ids)} patients in {time.time() - t0:.0f}s', flush=True)
+    all_raw = pd.DataFrame(rows)
+    raw = all_raw[all_raw.seed == 42].drop(columns='seed')  # every table below except seeds.csv uses seed 42
 
     if args.split == 'val':  # choose T on val; ties -> smallest T
         sweep = pd.DataFrame({T: et_postprocess(raw, dict.fromkeys(args.models, T)).query('region == "ET"')
@@ -132,6 +149,12 @@ if __name__ == '__main__':
         assert set(args.models) <= set(best_T), 'run --split val for these models first'
     df = pd.concat([raw.assign(et_pp=False), et_postprocess(raw, best_T).assign(et_pp=True)], ignore_index=True)
     df.to_csv(f'{out}/per_patient.csv', index=False)
+    seeds = None
+    if (all_raw.seed != 42).any():  # each model's seed-42 T is applied to all of its seeds
+        sd = pd.concat([all_raw.assign(et_pp=False), et_postprocess(all_raw, best_T).assign(et_pp=True)], ignore_index=True)
+        per_seed, seeds = seed_table(sd)
+        per_seed.to_csv(f'{out}/seeds_per_seed.csv', index=False, float_format='%.4f')
+        seeds.to_csv(f'{out}/seeds.csv', index=False, float_format='%.4f')
 
     summ = df.groupby(['et_pp', 'model', 'region'], sort=False)[['dice', 'iou', 'hd95']].agg(['mean', 'std', 'median'])
     summ.columns = ['_'.join(c) for c in summ.columns]
@@ -176,3 +199,6 @@ if __name__ == '__main__':
     print(et_tab.to_string(index=False, float_format='%.4f'))
     print(f'\n== wilcoxon.csv ({REF} vs each model; two-sided, paired by patient; Holm within each et_pp family of {len(wil) // 2} tests) ==')
     print(wil.to_string(index=False, float_format='%.4g'))
+    if seeds is not None:
+        print('\n== seeds.csv (per-seed patient means -> mean +- std across seeds; seed 42 = runs/<model>/) ==')
+        print(seeds.to_string(index=False, float_format='%.4f'))

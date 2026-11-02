@@ -65,20 +65,21 @@ if __name__ == '__main__':
     ap.add_argument('--bs', type=int, default=16)
     ap.add_argument('--lr', type=float, default=3e-4)
     ap.add_argument('--workers', type=int, default=3)  # each Windows worker commits ~2 GB host RAM
+    ap.add_argument('--seed', type=int, default=42, help='init / shuffling / augmentation; != 42 -> runs/<model>_s<seed>/')
     ap.add_argument('--smoke', action='store_true', help='5 train / 2 val patients, 1 epoch, runs/smoke_<model>/')
     args = ap.parse_args()
-    torch.manual_seed(42)
+    torch.manual_seed(args.seed)  # the 20% empty-slice subset stays fixed (seed 42, data convention)
     torch.backends.cudnn.benchmark = True
 
     split = json.load(open('split.json'))
     train_ids, val_ids = split['train'], split['val']
     if args.smoke:
         train_ids, val_ids, args.epochs = train_ids[:5], val_ids[:2], 1
-    out = f"runs/{'smoke_' if args.smoke else ''}{args.model}"
+    out = f"runs/{'smoke_' if args.smoke else ''}{args.model}{'' if args.seed == 42 else f'_s{args.seed}'}"
     os.makedirs(out, exist_ok=True)
 
     dl = DataLoader(TrainSlices(train_ids), args.bs, shuffle=True, num_workers=args.workers, pin_memory=True,
-                    drop_last=True, persistent_workers=args.workers > 0, generator=torch.Generator().manual_seed(42))
+                    drop_last=True, persistent_workers=args.workers > 0, generator=torch.Generator().manual_seed(args.seed))
     model = get_model(args.model).cuda()
     opt = torch.optim.AdamW(model.parameters(), args.lr, weight_decay=1e-4)
     warm, total = len(dl), args.epochs * len(dl)  # 1-epoch linear warm-up, then cosine to 0 (stepped per batch)

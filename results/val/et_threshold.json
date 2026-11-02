@@ -4,5 +4,9 @@
  "uxnet_concat": 500,
  "uxnet_cross": 300,
  "uxnet_cross_ds": 500,
- "uxnet_cacf": 500
+ "uxnet_cacf": 500,
+ "dual_unet_concat": 500,
+ "dual_unet_cross": 300,
+ "dual_unet_cacf": 500,
+ "unet_wide": 500
 }

@@ -5,9 +5,17 @@ False,uxnet_concat,47,0.8268,8,8,8
 False,uxnet_cross,47,0.8173,8,8,6
 False,uxnet_cross_ds,47,0.8156,8,7,7
 False,uxnet_cacf,47,0.8109,8,6,6
+False,dual_unet_concat,47,0.8161,8,7,5
+False,dual_unet_cross,47,0.8327,8,8,8
+False,dual_unet_cacf,47,0.8283,8,7,7
+False,unet_wide,47,0.8320,8,6,5
 True,unet,47,0.8347,8,4,4
 True,attn_unet,47,0.8157,8,3,3
 True,uxnet_concat,47,0.8113,8,4,4
 True,uxnet_cross,47,0.8015,8,4,4
 True,uxnet_cross_ds,47,0.8104,8,3,3
 True,uxnet_cacf,47,0.7989,8,2,2
+True,dual_unet_concat,47,0.8025,8,3,3
+True,dual_unet_cross,47,0.8227,8,3,3
+True,dual_unet_cacf,47,0.8166,8,2,2
+True,unet_wide,47,0.8208,8,3,3
