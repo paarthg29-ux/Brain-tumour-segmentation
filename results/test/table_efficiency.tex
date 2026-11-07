@@ -1,0 +1,16 @@
+\begin{tabular}{lcccc}
+\toprule
+ & Params (M) & GFLOPs & Latency (ms/slice) & Throughput (slices/s) \\
+\midrule
+unet & \textbf{7.76} & \textbf{13.56} & 4.94 & \textbf{537} \\
+attn\_unet & 7.85 & 13.87 & 5.76 & 462 \\
+uxnet\_concat & 11.02 & 15.04 & 12.82 & 215 \\
+uxnet\_cross & 11.07 & 15.46 & 24.70 & 159 \\
+uxnet\_cross\_ds & 11.07 & 15.47 & 21.80 & 158 \\
+uxnet\_cacf & 11.07 & 16.45 & 21.46 & 136 \\
+dual\_unet\_concat & 15.98 & 22.09 & 7.33 & 250 \\
+dual\_unet\_cross & 16.04 & 22.79 & 16.34 & 165 \\
+dual\_unet\_cacf & 16.05 & 24.53 & 16.94 & 129 \\
+unet\_wide & 16.04 & 28.00 & \textbf{3.83} & 280 \\
+\bottomrule
+\end{tabular}

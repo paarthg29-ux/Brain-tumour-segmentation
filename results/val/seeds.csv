@@ -1,0 +1,19 @@
+et_pp,model,region,n_seeds,seeds,dice_mean,dice_std,hd95_mean,hd95_std
+False,unet,WT,2,1 42,0.8988,0.0010,9.0601,0.8308
+False,unet,TC,2,1 42,0.7990,0.0105,9.5911,0.7138
+False,unet,ET,2,1 42,0.7304,0.0016,54.1435,5.8842
+False,dual_unet_cross,WT,2,1 42,0.9013,0.0005,10.8172,1.3701
+False,dual_unet_cross,TC,2,1 42,0.8068,0.0132,9.3704,0.3201
+False,dual_unet_cross,ET,2,1 42,0.7190,0.0105,55.9620,4.2241
+False,dual_unet_cacf,WT,2,1 42,0.8967,0.0018,9.3577,0.6725
+False,dual_unet_cacf,TC,2,1 42,0.8063,0.0059,10.9519,0.2238
+False,dual_unet_cacf,ET,2,1 42,0.7245,0.0021,52.3367,0.4268
+True,unet,WT,2,1 42,0.8988,0.0010,9.0601,0.8308
+True,unet,TC,2,1 42,0.7990,0.0105,9.5911,0.7138
+True,unet,ET,2,1 42,0.7577,0.0401,47.1469,13.0039
+True,dual_unet_cross,WT,2,1 42,0.9013,0.0005,10.8172,1.3701
+True,dual_unet_cross,TC,2,1 42,0.8068,0.0132,9.3704,0.3201
+True,dual_unet_cross,ET,2,1 42,0.7960,0.0029,34.6335,4.7004
+True,dual_unet_cacf,WT,2,1 42,0.8967,0.0018,9.3577,0.6725
+True,dual_unet_cacf,TC,2,1 42,0.8063,0.0059,10.9519,0.2238
+True,dual_unet_cacf,ET,2,1 42,0.8087,0.0024,30.8293,0.0636

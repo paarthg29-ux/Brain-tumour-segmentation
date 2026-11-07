@@ -1,0 +1,16 @@
+\begin{tabular}{lccccc}
+\toprule
+ & ET-present Dice & False ET (no PP) & False ET (PP) & ET HD95 & ET $T$ \\
+\midrule
+unet & \textbf{0.783} & 3/4 & 1/4 & \textbf{21.00 $\pm$ 70.78} & 50 \\
+attn\_unet & 0.778 & 2/4 & \textbf{0/4} & 24.38 $\pm$ 84.21 & 300 \\
+uxnet\_concat & 0.764 & 3/4 & 1/4 & 32.66 $\pm$ 96.04 & 500 \\
+uxnet\_cross & 0.769 & 3/4 & \textbf{0/4} & 25.21 $\pm$ 84.14 & 300 \\
+uxnet\_cross\_ds & 0.762 & 3/4 & \textbf{0/4} & 25.47 $\pm$ 84.07 & 500 \\
+uxnet\_cacf & 0.765 & \textbf{1/4} & \textbf{0/4} & 24.95 $\pm$ 84.12 & 500 \\
+dual\_unet\_concat & 0.779 & 2/4 & \textbf{0/4} & 23.72 $\pm$ 84.07 & 500 \\
+dual\_unet\_cross & 0.779 & 3/4 & \textbf{0/4} & 23.79 $\pm$ 84.04 & 300 \\
+dual\_unet\_cacf & 0.766 & \textbf{1/4} & \textbf{0/4} & 30.16 $\pm$ 96.14 & 500 \\
+unet\_wide & 0.781 & \textbf{1/4} & \textbf{0/4} & 24.88 $\pm$ 84.25 & 500 \\
+\bottomrule
+\end{tabular}

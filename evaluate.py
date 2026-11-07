@@ -1,9 +1,10 @@
 """Per-patient 3D evaluation on the ORIGINAL uncropped labels + ET post-processing + efficiency + Wilcoxon (Holm).
 
-python evaluate.py [--split val|test] [--models unet attn_unet ...] [--ref dual_unet_cacf]
--> results/<split>/per_patient.csv, summary.csv, et_analysis.csv, wilcoxon.csv, [seeds.csv] (+ .tex tables for test)
+python evaluate.py [--split val|test] [--models unet attn_unet ...] [--ref dual_unet_cacf] [--tune-et]
+-> results/<split>/per_patient.csv, summary.csv, et_false_positives.csv, speed.csv, wilcoxon.csv, [seeds.csv]
+   (+ table_{main,uxnet,et,seeds,efficiency,wilcoxon}.tex for test)
 ET post-processing: a predicted ET with total volume < T voxels is removed. T per model is chosen on val only
-(best mean ET Dice over ET_T), saved to results/val/et_threshold.json and reused unchanged by --split test.
+(--split val --tune-et: best mean ET Dice over ET_T) and saved to results/val/et_threshold.json; every other run reuses it.
 Seeds: runs/<model>/ is seed 42; extra runs/<model>_s<seed>/ are evaluated too and summarised in seeds.csv
 (per-seed means + mean +- std across seeds). All other tables use seed 42 only.
 """
@@ -86,17 +87,41 @@ def seed_table(df):  # per (et_pp, model, region): per-seed patient means, then 
     return per_seed, agg[agg.n_seeds > 1]
 
 
-def write_tex(summ, wil, out):
-    for pp, s in summ.groupby('et_pp'):
-        t = {}
-        for r in s.itertuples():
-            t.setdefault(r.model.replace('_', r'\_'), {}).update({f'{r.region} Dice': f'{r.dice_mean:.3f} $\\pm$ {r.dice_std:.3f}',
-                                                                    f'{r.region} HD95': f'{r.hd95_mean:.2f} $\\pm$ {r.hd95_std:.2f}'})
-        for r in s.drop_duplicates('model').itertuples():
-            t[r.model.replace('_', r'\_')].update({'Params (M)': f'{r.params_m:.2f}', 'GFLOPs': f'{r.gflops:.2f}', 'ms/slice': f'{r.latency_ms:.2f}',
-                                                   'slices/s': f'{r.throughput:.0f}', **({'ET $T$': str(r.et_T)} if pp else {})})
-        pd.DataFrame(t).T.to_latex(f'{out}/table_main{"_etpp" if pp else ""}.tex')
+def write_tex(summ, et_tab, seeds, eff, wil, out):  # test only
+    pm = lambda m, s, d: f'{m:.{d}f} $\\pm$ {s:.{d}f}'
+    s = summ[summ.et_pp].set_index(['model', 'region'])  # all tables: after ET post-processing
+    region_cells = lambda models: {m: {**{f'{r} Dice': (s.loc[(m, r), 'dice_mean'], pm(s.loc[(m, r), 'dice_mean'], s.loc[(m, r), 'dice_std'], 3), True)
+                                          for r in NAMES},
+                                       **{f'{r} HD95': (s.loc[(m, r), 'hd95_mean'], pm(s.loc[(m, r), 'hd95_mean'], s.loc[(m, r), 'hd95_std'], 2), False)
+                                          for r in NAMES}} for m in models if (m, 'WT') in s.index}
+    tex_table(region_cells(['unet', 'attn_unet', 'unet_wide', 'dual_unet_concat', 'dual_unet_cross', 'dual_unet_cacf']), f'{out}/table_main.tex')
+    tex_table(region_cells(['uxnet_concat', 'uxnet_cross', 'uxnet_cross_ds', 'uxnet_cacf']), f'{out}/table_uxnet.tex')
+    et = et_tab.set_index(['et_pp', 'model'])
+    tex_table({m: {'ET-present Dice': (et.loc[(True, m), 'et_present_dice'], f"{et.loc[(True, m), 'et_present_dice']:.3f}", True),
+                   'False ET (no PP)': (et.loc[(False, m), 'et_absent_fp_any'], f"{et.loc[(False, m), 'et_absent_fp_any']}/{et.loc[(False, m), 'et_absent_n']}", False),
+                   'False ET (PP)': (et.loc[(True, m), 'et_absent_fp_any'], f"{et.loc[(True, m), 'et_absent_fp_any']}/{et.loc[(True, m), 'et_absent_n']}", False),
+                   'ET HD95': (s.loc[(m, 'ET'), 'hd95_mean'], pm(s.loc[(m, 'ET'), 'hd95_mean'], s.loc[(m, 'ET'), 'hd95_std'], 2), False),
+                   'ET $T$': (0, str(s.loc[(m, 'ET'), 'et_T']), None)} for m in et_tab.model.unique()}, f'{out}/table_et.tex')
+    if seeds is not None:
+        sv = seeds[seeds.et_pp].set_index(['model', 'region'])
+        tex_table({m: {'Seeds': (0, sv.loc[(m, 'WT'), 'seeds'].replace(' ', ', '), None),
+                       **{f'{r} Dice': (sv.loc[(m, r), 'dice_mean'], pm(sv.loc[(m, r), 'dice_mean'], sv.loc[(m, r), 'dice_std'], 3), True) for r in NAMES},
+                       **{f'{r} HD95': (sv.loc[(m, r), 'hd95_mean'], pm(sv.loc[(m, r), 'hd95_mean'], sv.loc[(m, r), 'hd95_std'], 2), False) for r in NAMES}}
+                   for m in seeds.model.unique()}, f'{out}/table_seeds.tex')
+    tex_table({r.model: {'Params (M)': (r.params_m, f'{r.params_m:.2f}', False), 'GFLOPs': (r.gflops, f'{r.gflops:.2f}', False),
+                         'Latency (ms/slice)': (r.latency_ms, f'{r.latency_ms:.2f}', False),
+                         'Throughput (slices/s)': (r.throughput, f'{r.throughput:.0f}', True)} for r in eff.itertuples()}, f'{out}/table_efficiency.tex')
     wil.to_latex(f'{out}/table_wilcoxon.tex', index=False, float_format='%.3g', escape=True)
+
+
+def tex_table(cells, path):  # cells: {model: {column: (value, text, higher_is_better | None)}}; booktabs, best per column bold
+    models, cols = list(cells), list(next(iter(cells.values())))
+    t = pd.DataFrame(index=[m.replace('_', r'\_') for m in models], columns=cols, dtype=object)
+    for c in cols:
+        vals, hib = [cells[m][c] for m in models], cells[models[0]][c][2]
+        best = None if hib is None else (max if hib else min)(v[0] for v in vals)
+        t[c] = [rf'\textbf{{{txt}}}' if hib is not None and v == best else txt for v, txt, _ in vals]
+    t.to_latex(path, column_format='l' + 'c' * len(cols))
 
 
 if __name__ == '__main__':
@@ -104,6 +129,7 @@ if __name__ == '__main__':
     ap.add_argument('--split', choices=('val', 'test'), default='val')
     ap.add_argument('--models', nargs='+', choices=MODELS, default=list(MODELS))
     ap.add_argument('--ref', choices=MODELS, default='dual_unet_cacf', help='Wilcoxon: this model vs each other model')
+    ap.add_argument('--tune-et', action='store_true', help='val only: re-choose T and overwrite results/val/et_threshold.json')
     args = ap.parse_args()
     REF = args.ref
     torch.manual_seed(42)
@@ -139,14 +165,15 @@ if __name__ == '__main__':
     all_raw = pd.DataFrame(rows)
     raw = all_raw[all_raw.seed == 42].drop(columns='seed')  # every table below except seeds.csv uses seed 42
 
-    if args.split == 'val':  # choose T on val; ties -> smallest T
+    assert not (args.tune_et and args.split == 'test'), 'ET thresholds are never chosen on test'
+    if args.tune_et:  # choose T on val; ties -> smallest T
         sweep = pd.DataFrame({T: et_postprocess(raw, dict.fromkeys(args.models, T)).query('region == "ET"')
                               .groupby('model', sort=False).dice.mean() for T in ET_T})
         best_T = {m: int(t) for m, t in sweep.idxmax(axis=1).items()}
         json.dump(best_T, open(f'{out}/et_threshold.json', 'w'), indent=1)
     else:
-        best_T = json.load(open('results/val/et_threshold.json'))  # never tuned on test
-        assert set(args.models) <= set(best_T), 'run --split val for these models first'
+        best_T = json.load(open('results/val/et_threshold.json'))  # chosen earlier on val; never re-tuned here
+        assert set(args.models) <= set(best_T), 'run --split val --tune-et for these models first'
     df = pd.concat([raw.assign(et_pp=False), et_postprocess(raw, best_T).assign(et_pp=True)], ignore_index=True)
     df.to_csv(f'{out}/per_patient.csv', index=False)
     seeds = None
@@ -158,7 +185,7 @@ if __name__ == '__main__':
 
     summ = df.groupby(['et_pp', 'model', 'region'], sort=False)[['dice', 'iou', 'hd95']].agg(['mean', 'std', 'median'])
     summ.columns = ['_'.join(c) for c in summ.columns]
-    summ = summ.reset_index().merge(pd.DataFrame(eff), on='model')
+    summ = summ.reset_index().merge(pd.DataFrame(eff), on='model', how='left')
     summ['et_T'] = np.where(summ.et_pp, summ.model.map(best_T), 0)
     summ.to_csv(f'{out}/summary.csv', index=False, float_format='%.4f')
 
@@ -167,7 +194,9 @@ if __name__ == '__main__':
                       fp_ge50=~e.present & (e.pred_voxels >= 50)).groupby(['et_pp', 'model'], sort=False).agg(
         et_present_n=('present', 'sum'), et_present_dice=('present_dice', 'mean'), et_absent_n=('absent', 'sum'),
         et_absent_fp_any=('fp_any', 'sum'), et_absent_fp_ge50=('fp_ge50', 'sum')).reset_index()
-    et_tab.to_csv(f'{out}/et_analysis.csv', index=False, float_format='%.4f')
+    et_tab.to_csv(f'{out}/et_false_positives.csv', index=False, float_format='%.4f')
+    eff = pd.DataFrame(eff)
+    eff.to_csv(f'{out}/speed.csv', index=False, float_format='%.4f')
 
     wil = []
     for pp, d in df.groupby('et_pp'):  # one Holm family per post-processing variant
@@ -184,16 +213,16 @@ if __name__ == '__main__':
     wil = pd.DataFrame(wil)
     wil.to_csv(f'{out}/wilcoxon.csv', index=False, float_format='%.4g')
     if args.split == 'test':
-        write_tex(summ, wil, out)
+        write_tex(summ, et_tab, seeds, eff, wil, out)
 
     pd.set_option('display.width', 250, 'display.max_columns', 30)
-    if args.split == 'val':
+    if args.tune_et:
         print('\n== ET threshold sweep: val mean ET Dice per T (voxels) ==')
         print(sweep.to_string(float_format='%.4f'), '\nchosen T:', best_T)
-    print(f'\n== efficiency (bf16) ==\n' + pd.DataFrame(eff).to_string(index=False, float_format='%.2f'))
+    print(f'\n== speed.csv (bf16) ==\n' + eff.to_string(index=False, float_format='%.2f'))
     cols = ['model', 'region', 'dice_mean', 'dice_std', 'dice_median', 'iou_mean', 'hd95_mean', 'hd95_std', 'hd95_median']
     for pp in (False, True):
-        print(f'\n== summary.csv ({args.split}, {len(ids)} patients) {"AFTER ET post-processing (T per model above)" if pp else "BEFORE ET post-processing"} ==')
+        print(f'\n== summary.csv ({args.split}, {len(ids)} patients) {"AFTER ET post-processing (val-chosen T, results/val/et_threshold.json)" if pp else "BEFORE ET post-processing"} ==')
         print(summ[summ.et_pp == pp][cols + (['et_T'] if pp else [])].to_string(index=False, float_format='%.4f'))
     print('\n== ET analysis (false positives = predicted ET in ET-absent patients) ==')
     print(et_tab.to_string(index=False, float_format='%.4f'))
