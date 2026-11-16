@@ -27,7 +27,8 @@ Labels are three overlapping binary regions: WT = {1, 2, 4}, TC = {1, 4}, ET = {
   the crop and on slices without brain. BraTS convention: both empty → Dice 1, HD95 0; exactly one empty → Dice 0, HD95 373.13.
 - **Statistics:** two-sided Wilcoxon signed-rank test, paired by patient, Dual U-Net CACF against each of the other 9 models,
   3 regions × 2 metrics = 54 tests, Holm-corrected.
-- **Test protocol:** `evaluate.py --split test` was run once (commit `0f40c7d`).
+- **Test protocol:** `evaluate.py --split test` was run once (commit `0f40c7d`). The LaTeX tables were later rebuilt from the saved
+  per-patient CSV with `evaluate.py --split test --tex` (no inference).
 
 ## 3. Main results (test, no post-processing)
 
@@ -107,7 +108,7 @@ A predicted ET smaller than T voxels is removed. T was chosen per model on the v
 | UX-Net, CACF | 500 | 0.777 → 0.782 | 0.779 → 0.765 | 12.44 → 24.95 | 1 → 0 |
 
 Post-processing lowered ET Dice on ET-present patients for all 10 of 10 models and raised ET HD95 for 6 of 10.
-The LaTeX tables in `results/test/table_*.tex` report the post-processed numbers.
+LaTeX: `results/test/table_postproc.tex`. All other tables and all figures use the outputs without post-processing.
 
 ## 8. Efficiency
 
@@ -155,38 +156,71 @@ Full table: `results/test/wilcoxon.csv`.
 
 The proposed category-aware cross-fusion (Dual U-Net CACF) **matches the plain U-Net and is not significantly better**: test Dice is
 0.890 / 0.851 / 0.785 (WT / TC / ET) against
-0.890 / 0.836 / 0.753 for U-Net, no Dice difference survives Holm correction, and the only
-Holm-significant result among 54 tests is a lower WT HD95 than the capacity-matched wide U-Net.
-CACF gives a higher mean ET Dice and lower ET HD95 than global cross-fusion in both seeds
-(ET Dice 0.785 vs 0.749 for seed 42 and 0.787 vs 0.754 for seed 1),
-but this gain is not a better delineation of enhancing tumour: on the 52 patients with ET the two are equal
-(0.788 vs 0.787), and the paired test gives p = 0.25.
-The difference comes from the 4 test patients without ET, where CACF predicts false ET in 1 and cross-fusion in 3;
-each such patient moves the mean ET Dice by 0.018 and the mean ET HD95 by 6.7 mm, so these 4 patients dominate the ET variance.
-ET post-processing tuned on validation did not transfer: for CACF it changed test ET Dice from 0.785 to 0.783 and ET HD95 from
-11.72 to 30.16 mm, because it removed small true ET more often than false ET.
-CACF is also the slowest model in its family (129 slices/s against 537 for U-Net).
-With 56 test patients, 2 seeds for three models and 1 seed for the rest, these results support "comparable accuracy with fewer false ET predictions", not a claim of improved segmentation.
+0.890 / 0.836 / 0.753, and the only Holm-significant result among 54 tests is a lower
+WT HD95 than the capacity-matched wide U-Net (12.90 vs 18.63 mm, Holm p = 0.029).
+**CACF consistently improves ET over global cross-fusion across both seeds**: mean ET Dice 0.786 vs 0.751
+(0.785 vs 0.749 for seed 42, 0.787 vs 0.754 for seed 1) and ET HD95 11.53 vs 25.87 mm.
+For seed 42, where per-patient results are available, this gain comes from fewer false ET predictions and not from better delineation:
+on the 52 patients with ET the two are equal (0.788 vs 0.787), CACF predicts false ET in 1 of the 4 patients without ET
+and cross-fusion in 3, and the paired test on ET Dice gives p = 0.25.
+**U-Net's ET varies strongly between seeds** (ET Dice 0.753 and 0.786, ET HD95 27.70 and 12.94 mm), so its
+seed-1 run equals CACF on ET Dice. The **4 ET-absent test patients dominate the ET variance**: each one moves the mean ET Dice by
+0.018 and the mean ET HD95 by 6.7 mm.
+**ET post-processing tuned on validation did not transfer to test** (CACF: ET Dice 0.785 → 0.783, ET HD95 11.72 → 30.16 mm;
+ET-present Dice fell for all 10 models), so the raw outputs are reported as primary.
+**Limitations:** 2D slices without through-plane context, 2 seeds for three models and 1 for the rest, 56 test patients, and a single dataset.
 
-## 11. Audit notes
+## 11. Audit
 
-Checked on the final repository state:
+Checked on the final repository state. "Fixed" marks what was changed; everything else is reported as found.
 
-1. **Test split and tuning.** `train.py` reads only the train and validation splits. ET thresholds were chosen on validation and
-   `evaluate.py` refuses `--tune-et` on test. `results/test/` was written by a single commit (`0f40c7d`).
-2. **Post-hoc reporting choice.** The pre-specified protocol reported post-processed results; the decision to present results without
-   post-processing as primary (this file and all figures) was taken after the test results were seen. Both variants are reported in section 7.
-3. **`visualize.py` reads the test split.** It runs inference on test patients and selects figure cases from `results/test/`, after the
-   final evaluation. CLAUDE.md states that only `evaluate.py` touches the test set.
-4. **Hyperparameters are not recorded per run.** `log.csv` confirms 50 epochs and an identical learning-rate schedule for all 13 runs;
-   batch size, workers and code version are not stored in the logs or checkpoints, so they rest on the `train.py` defaults.
-5. **Software environments differ between runs.** U-Net (seed 42) and Attention U-Net were trained with torch 2.14.1+cu132 (Python 3.13 and 3.12);
-   the Dual U-Net family, the wide U-Net and the seed-1 runs were trained after the project moved to the conda env `ml` (torch 2.14.1+cu130, Python 3.11);
-   the environment of the four UX-Net runs is not recorded and UX-Net concat was resumed in `ml`. All evaluation ran in `ml`.
-6. **Interrupted runs.** 8 of 13 runs have a wall-clock duration well above their logged epoch time, so they were interrupted and resumed from `last.pth`; the random-number state is not restored on resume.
-7. **Seeds.** Only U-Net, Dual U-Net cross and Dual U-Net CACF have a second seed; the standard deviations in section 6 come from 2 values.
-8. **LaTeX tables.** All 819 cells of `results/test/table_*.tex` match values recomputed from the CSVs; they report post-processed results (see 2).
-9. **Figures.** `python visualize.py all` regenerates all 12 figures; the PNGs are byte-identical between runs.
+**a. Test split**
+
+1. `train.py` reads only the train and validation splits; checkpoints are selected on validation mean Dice.
+2. ET thresholds were chosen on validation; `evaluate.py` asserts that `--tune-et` is never used with `--split test`.
+3. `results/test/*.csv` were written by one commit (`0f40c7d`). Rebuilding the tables with `--tex` reproduced every CSV byte for byte.
+4. **Post-hoc reporting choice.** The pre-specified protocol reported post-processed results. Presenting the raw outputs as primary was
+   decided after the test results were seen. Both are reported (sections 5 and 7).
+5. **`visualize.py` reads the test split** (inference on test patients, case selection from `results/test/`), after the final evaluation
+   and without tuning anything. CLAUDE.md says only `evaluate.py` touches the test set; the rule and the code disagree. Not changed.
+
+**b. Same setup for all models**
+
+6. All 13 runs have 50 logged epochs and an identical per-epoch learning-rate column (checked from `log.csv`). Data, split, loss and
+   augmentation are fixed in code with no command-line switch.
+7. **Batch size, workers, code version and environment are not recorded** in any log or checkpoint; batch size 16 rests on the `train.py` default.
+8. **Software environments differ.** torch 2.14.1 throughout; CUDA build and Python differ. Sources: log creation times, the install time of
+   torch in `ml` (29 Oct 01:45), and the console log of the final UX-Net training session.
+
+| Run | Environment | Basis |
+|---|---|---|
+| unet (seed 42) | .venv, cu132, Python 3.13 | trained 27 Oct, before the venv rebuild |
+| attn_unet | .venv, cu132, Python 3.12 | trained 27 Oct, after the venv rebuild |
+| uxnet_cacf | epochs 1-4 .venv cu132; epochs 5-50 `ml` cu130 | started 28 Oct 23:18; at most 4 epochs fit before the next run started at 00:12; `ml` did not exist until 01:45. Inferred. |
+| uxnet_cross | epoch 1 .venv cu132; epochs 2-50 `ml` cu130 | started 29 Oct 00:12; 1 epoch fits before the next run started at 00:27. Inferred. |
+| uxnet_concat | epochs 1-6 .venv cu132; epochs 7-50 `ml` cu130 | started 29 Oct 00:27; console log: "resumed ... at epoch 6" in `ml`. Recorded. |
+| uxnet_cross_ds | `ml`, cu130, Python 3.11 | console log: all 50 epochs in `ml` |
+| dual_unet_concat / cross / cacf, unet_wide | `ml`, cu130, Python 3.11 | trained 31 Oct - 2 Nov, after the move to `ml` |
+| unet_s1, dual_unet_cross_s1, dual_unet_cacf_s1 | `ml`, cu130, Python 3.11 | trained 4 - 7 Nov |
+| all evaluation and figures | `ml`, cu130, Python 3.11 | |
+
+9. **Interrupted runs.** 8 of 13 runs were resumed from `last.pth` (dual_unet_cacf, dual_unet_cacf_s1, dual_unet_cross, dual_unet_cross_s1, unet, uxnet_cacf, uxnet_concat, uxnet_cross): wall-clock time from log creation to
+   the last checkpoint exceeds the logged epoch time by more than 10 minutes. Model, optimiser and schedule are restored; the random-number
+   state is not, so a resumed run is not bit-identical to an uninterrupted one.
+10. **Seeds.** Only U-Net, Dual U-Net cross and Dual U-Net CACF have a second seed; each std in section 6 comes from 2 values. Per-patient
+    results of the seed-1 runs were not saved, so the seed table is computed from per-seed means stored with 4 decimals.
+
+**c. LaTeX tables**
+
+11. **Fixed:** the tables reported post-processed numbers while the figures and this file used raw outputs. `evaluate.py` now writes the six
+    primary tables without post-processing and `table_postproc.tex` with it.
+12. All 535 cells of the 7 tables in `results/test/` match values recomputed from the CSVs, including which cell is bold; Holm p-values
+    were recomputed from the raw p-values and agree.
+
+**d. Figures**
+
+13. `python visualize.py all` regenerates all 12 figures (PNG + PDF); the PNGs are byte-identical to the committed ones.
+14. **Fixed:** `fig_cacf_maps` no longer shows the attention-matrix row (region maps only).
 
 ## 12. Figures
 
@@ -201,7 +235,7 @@ All in `figures/` as 300-dpi PNG and PDF. Result figures use test results withou
 | `fig_qualitative` | Four test patients (two at the median Dice of Dual U-Net CACF, the smallest tumour, the hardest case): FLAIR, T1ce, ground truth and four models, with per-patient 3D Dice (WT / TC / ET). |
 | `fig_boundary` | The two median test cases zoomed to the tumour: ground-truth and predicted contours, and WT false-positive / false-negative maps, for U-Net and Dual U-Net CACF. |
 | `fig_false_et` | The 4 test patients without ET: for U-Net, Dual U-Net cross and Dual U-Net CACF, the slice with the most predicted ET. |
-| `fig_cacf_maps` | Dual U-Net CACF on one median test case: region probability maps (background, edema, necrosis, enhancing) at levels 2-5 and per-category FLAIR ← T1ce channel attention at level 2. |
+| `fig_cacf_maps` | Dual U-Net CACF on one median test case: FLAIR with ground truth, T1ce, and the region probability maps P (background, edema, necrosis, enhancing) at levels 2-5. |
 | `fig_boxplots` | Per-patient test Dice and HD95 per region for the six main models; stars mark Holm-corrected Wilcoxon p < 0.05 against Dual U-Net CACF. |
 | `fig_efficiency` | Test mean Dice against batch-32 throughput; marker area proportional to parameters. |
 | `fig_failures` | The three test patients with the lowest mean Dice for Dual U-Net CACF. |

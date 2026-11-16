@@ -1,8 +1,9 @@
 """Per-patient 3D evaluation on the ORIGINAL uncropped labels + ET post-processing + efficiency + Wilcoxon (Holm).
 
-python evaluate.py [--split val|test] [--models unet attn_unet ...] [--ref dual_unet_cacf] [--tune-et]
+python evaluate.py [--split val|test] [--models unet attn_unet ...] [--ref dual_unet_cacf] [--tune-et] [--tex]
 -> results/<split>/per_patient.csv, summary.csv, et_false_positives.csv, speed.csv, wilcoxon.csv, [seeds.csv]
-   (+ table_{main,uxnet,et,seeds,efficiency,wilcoxon}.tex for test)
+   (+ table_{main,uxnet,et,seeds,efficiency,wilcoxon}.tex WITHOUT ET post-processing and table_postproc.tex with it, for test)
+--tex: no inference; rebuild the summaries and tables from the saved per_patient.csv, speed.csv and seeds.csv.
 ET post-processing: a predicted ET with total volume < T voxels is removed. T per model is chosen on val only
 (--split val --tune-et: best mean ET Dice over ET_T) and saved to results/val/et_threshold.json; every other run reuses it.
 Seeds: runs/<model>/ is seed 42; extra runs/<model>_s<seed>/ are evaluated too and summarised in seeds.csv
@@ -87,31 +88,30 @@ def seed_table(df):  # per (et_pp, model, region): per-seed patient means, then 
     return per_seed, agg[agg.n_seeds > 1]
 
 
-def write_tex(summ, et_tab, seeds, eff, wil, out):  # test only
-    pm = lambda m, s, d: f'{m:.{d}f} $\\pm$ {s:.{d}f}'
-    s = summ[summ.et_pp].set_index(['model', 'region'])  # all tables: after ET post-processing
-    region_cells = lambda models: {m: {**{f'{r} Dice': (s.loc[(m, r), 'dice_mean'], pm(s.loc[(m, r), 'dice_mean'], s.loc[(m, r), 'dice_std'], 3), True)
-                                          for r in NAMES},
-                                       **{f'{r} HD95': (s.loc[(m, r), 'hd95_mean'], pm(s.loc[(m, r), 'hd95_mean'], s.loc[(m, r), 'hd95_std'], 2), False)
-                                          for r in NAMES}} for m in models if (m, 'WT') in s.index}
-    tex_table(region_cells(['unet', 'attn_unet', 'unet_wide', 'dual_unet_concat', 'dual_unet_cross', 'dual_unet_cacf']), f'{out}/table_main.tex')
-    tex_table(region_cells(['uxnet_concat', 'uxnet_cross', 'uxnet_cross_ds', 'uxnet_cacf']), f'{out}/table_uxnet.tex')
-    et = et_tab.set_index(['et_pp', 'model'])
-    tex_table({m: {'ET-present Dice': (et.loc[(True, m), 'et_present_dice'], f"{et.loc[(True, m), 'et_present_dice']:.3f}", True),
-                   'False ET (no PP)': (et.loc[(False, m), 'et_absent_fp_any'], f"{et.loc[(False, m), 'et_absent_fp_any']}/{et.loc[(False, m), 'et_absent_n']}", False),
-                   'False ET (PP)': (et.loc[(True, m), 'et_absent_fp_any'], f"{et.loc[(True, m), 'et_absent_fp_any']}/{et.loc[(True, m), 'et_absent_n']}", False),
-                   'ET HD95': (s.loc[(m, 'ET'), 'hd95_mean'], pm(s.loc[(m, 'ET'), 'hd95_mean'], s.loc[(m, 'ET'), 'hd95_std'], 2), False),
-                   'ET $T$': (0, str(s.loc[(m, 'ET'), 'et_T']), None)} for m in et_tab.model.unique()}, f'{out}/table_et.tex')
-    if seeds is not None:
-        sv = seeds[seeds.et_pp].set_index(['model', 'region'])
-        tex_table({m: {'Seeds': (0, sv.loc[(m, 'WT'), 'seeds'].replace(' ', ', '), None),
-                       **{f'{r} Dice': (sv.loc[(m, r), 'dice_mean'], pm(sv.loc[(m, r), 'dice_mean'], sv.loc[(m, r), 'dice_std'], 3), True) for r in NAMES},
-                       **{f'{r} HD95': (sv.loc[(m, r), 'hd95_mean'], pm(sv.loc[(m, r), 'hd95_mean'], sv.loc[(m, r), 'hd95_std'], 2), False) for r in NAMES}}
-                   for m in seeds.model.unique()}, f'{out}/table_seeds.tex')
+def write_tex(summ, et_tab, seeds, eff, wil, out):  # test only; primary tables are WITHOUT ET post-processing
+    pm = lambda m, s, d: f'{m:.{d}f} $\pm$ {s:.{d}f}'
+    cell = lambda r, c, d, hib: (r[f'{c}_mean'], pm(r[f'{c}_mean'], r[f'{c}_std'], d), hib)
+    region_cells = lambda t, models: {m: {**{f'{r} Dice': cell(t.loc[(m, r)], 'dice', 3, True) for r in NAMES},
+                                          **{f'{r} HD95': cell(t.loc[(m, r)], 'hd95', 2, False) for r in NAMES}}
+                                      for m in models if (m, 'WT') in t.index}
+    S, E = summ.set_index(['et_pp', 'model', 'region']), et_tab.set_index(['et_pp', 'model'])
+    tex_table(region_cells(S.loc[False], ['unet', 'attn_unet', 'unet_wide', 'dual_unet_concat', 'dual_unet_cross', 'dual_unet_cacf']),
+              f'{out}/table_main.tex')
+    tex_table(region_cells(S.loc[False], ['uxnet_concat', 'uxnet_cross', 'uxnet_cross_ds', 'uxnet_cacf']), f'{out}/table_uxnet.tex')
+    et_cells = lambda pp: {m: {'ET Dice': cell(S.loc[(pp, m, 'ET')], 'dice', 3, True), 'ET HD95': cell(S.loc[(pp, m, 'ET')], 'hd95', 2, False),
+                               'ET-present Dice': (E.loc[(pp, m), 'et_present_dice'], f"{E.loc[(pp, m), 'et_present_dice']:.3f}", True),
+                               'False ET': (E.loc[(pp, m), 'et_absent_fp_any'], f"{E.loc[(pp, m), 'et_absent_fp_any']}/{E.loc[(pp, m), 'et_absent_n']}", False),
+                               **({'ET $T$': (0, str(S.loc[(pp, m, 'ET'), 'et_T']), None)} if pp else {})} for m in et_tab.model.unique()}
+    tex_table(et_cells(False), f'{out}/table_et.tex')
+    tex_table(et_cells(True), f'{out}/table_postproc.tex')  # val-chosen T applied to the test predictions
+    if seeds is not None:  # mean +- std across seeds of the per-seed patient means
+        sv = seeds[~seeds.et_pp].set_index(['model', 'region'])
+        tex_table({m: {'Seeds': (0, sv.loc[(m, 'WT'), 'seeds'].replace(' ', ', '), None), **c}
+                   for m, c in region_cells(sv, seeds.model.unique()).items()}, f'{out}/table_seeds.tex')
     tex_table({r.model: {'Params (M)': (r.params_m, f'{r.params_m:.2f}', False), 'GFLOPs': (r.gflops, f'{r.gflops:.2f}', False),
                          'Latency (ms/slice)': (r.latency_ms, f'{r.latency_ms:.2f}', False),
                          'Throughput (slices/s)': (r.throughput, f'{r.throughput:.0f}', True)} for r in eff.itertuples()}, f'{out}/table_efficiency.tex')
-    wil.to_latex(f'{out}/table_wilcoxon.tex', index=False, float_format='%.3g', escape=True)
+    wil[~wil.et_pp].drop(columns='et_pp').to_latex(f'{out}/table_wilcoxon.tex', index=False, float_format='%.3g', escape=True)
 
 
 def tex_table(cells, path):  # cells: {model: {column: (value, text, higher_is_better | None)}}; booktabs, best per column bold
@@ -130,6 +130,7 @@ if __name__ == '__main__':
     ap.add_argument('--models', nargs='+', choices=MODELS, default=list(MODELS))
     ap.add_argument('--ref', choices=MODELS, default='dual_unet_cacf', help='Wilcoxon: this model vs each other model')
     ap.add_argument('--tune-et', action='store_true', help='val only: re-choose T and overwrite results/val/et_threshold.json')
+    ap.add_argument('--tex', action='store_true', help='no inference: rebuild summaries and tables from the saved per_patient / speed / seeds CSVs')
     args = ap.parse_args()
     REF = args.ref
     torch.manual_seed(42)
@@ -138,50 +139,56 @@ if __name__ == '__main__':
     os.makedirs(out, exist_ok=True)
     ids = json.load(open('split.json'))[args.split]
 
-    gts = {}
-    for pid in ids:  # original labels, transposed to the cache's (z, y, x) layout
-        seg = np.asarray(nib.load(files(pid)[2]).dataobj).transpose(2, 1, 0)
-        assert (np.load(f'cache/{pid}_seg.npy') == seg[:, C, C]).all(), f'{pid}: cache and original seg misaligned'
-        gts[pid] = torch.from_numpy(np.stack([np.isin(seg, l) for l in REGIONS]))
-
-    rows, eff = [], []
-    for name in args.models:
-        extra = sorted((int(mt.group(1)), d) for d in glob.glob(f'runs/{name}_s*')
-                       if (mt := re.fullmatch(rf'{re.escape(name)}_s(\d+)', os.path.basename(d))))
-        for seed, run in [(42, f'runs/{name}')] + extra:
-            t0 = time.time()
-            m = get_model(name).cuda().eval()
-            m.load_state_dict(torch.load(f'{run}/best.pth'))
-            for pid in ids:
-                pred, gt = predict(m, pid).cpu(), gts[pid]
-                for k, region in enumerate(NAMES):
-                    d, iou, hd = scores(pred[k], gt[k])
-                    rows.append(dict(model=name, seed=seed, patient=pid, region=region, dice=d, iou=iou, hd95=hd,
-                                     gt_voxels=int(gt[k].sum()), pred_voxels=int(pred[k].sum())))
-            if seed == 42:
-                params, gflops, ms, tput = efficiency(m)
-                eff.append(dict(model=name, params_m=params, gflops=gflops, latency_ms=ms, throughput=tput))
-            print(f'{name} (seed {seed}, {run}): {len(ids)} patients in {time.time() - t0:.0f}s', flush=True)
-    all_raw = pd.DataFrame(rows)
-    raw = all_raw[all_raw.seed == 42].drop(columns='seed')  # every table below except seeds.csv uses seed 42
-
-    assert not (args.tune_et and args.split == 'test'), 'ET thresholds are never chosen on test'
-    if args.tune_et:  # choose T on val; ties -> smallest T
-        sweep = pd.DataFrame({T: et_postprocess(raw, dict.fromkeys(args.models, T)).query('region == "ET"')
-                              .groupby('model', sort=False).dice.mean() for T in ET_T})
-        best_T = {m: int(t) for m, t in sweep.idxmax(axis=1).items()}
-        json.dump(best_T, open(f'{out}/et_threshold.json', 'w'), indent=1)
+    if args.tex:
+        assert not args.tune_et, '--tex reads saved predictions; it cannot tune'
+        df, eff, best_T = pd.read_csv(f'{out}/per_patient.csv'), pd.read_csv(f'{out}/speed.csv'), json.load(open('results/val/et_threshold.json'))
+        seeds = pd.read_csv(f'{out}/seeds.csv') if os.path.exists(f'{out}/seeds.csv') else None
+        args.models = list(df.model.unique())
     else:
-        best_T = json.load(open('results/val/et_threshold.json'))  # chosen earlier on val; never re-tuned here
-        assert set(args.models) <= set(best_T), 'run --split val --tune-et for these models first'
-    df = pd.concat([raw.assign(et_pp=False), et_postprocess(raw, best_T).assign(et_pp=True)], ignore_index=True)
-    df.to_csv(f'{out}/per_patient.csv', index=False)
-    seeds = None
-    if (all_raw.seed != 42).any():  # each model's seed-42 T is applied to all of its seeds
-        sd = pd.concat([all_raw.assign(et_pp=False), et_postprocess(all_raw, best_T).assign(et_pp=True)], ignore_index=True)
-        per_seed, seeds = seed_table(sd)
-        per_seed.to_csv(f'{out}/seeds_per_seed.csv', index=False, float_format='%.4f')
-        seeds.to_csv(f'{out}/seeds.csv', index=False, float_format='%.4f')
+        gts = {}
+        for pid in ids:  # original labels, transposed to the cache's (z, y, x) layout
+            seg = np.asarray(nib.load(files(pid)[2]).dataobj).transpose(2, 1, 0)
+            assert (np.load(f'cache/{pid}_seg.npy') == seg[:, C, C]).all(), f'{pid}: cache and original seg misaligned'
+            gts[pid] = torch.from_numpy(np.stack([np.isin(seg, l) for l in REGIONS]))
+
+        rows, eff = [], []
+        for name in args.models:
+            extra = sorted((int(mt.group(1)), d) for d in glob.glob(f'runs/{name}_s*')
+                           if (mt := re.fullmatch(rf'{re.escape(name)}_s(\d+)', os.path.basename(d))))
+            for seed, run in [(42, f'runs/{name}')] + extra:
+                t0 = time.time()
+                m = get_model(name).cuda().eval()
+                m.load_state_dict(torch.load(f'{run}/best.pth'))
+                for pid in ids:
+                    pred, gt = predict(m, pid).cpu(), gts[pid]
+                    for k, region in enumerate(NAMES):
+                        d, iou, hd = scores(pred[k], gt[k])
+                        rows.append(dict(model=name, seed=seed, patient=pid, region=region, dice=d, iou=iou, hd95=hd,
+                                         gt_voxels=int(gt[k].sum()), pred_voxels=int(pred[k].sum())))
+                if seed == 42:
+                    params, gflops, ms, tput = efficiency(m)
+                    eff.append(dict(model=name, params_m=params, gflops=gflops, latency_ms=ms, throughput=tput))
+                print(f'{name} (seed {seed}, {run}): {len(ids)} patients in {time.time() - t0:.0f}s', flush=True)
+        all_raw = pd.DataFrame(rows)
+        raw = all_raw[all_raw.seed == 42].drop(columns='seed')  # every table below except seeds.csv uses seed 42
+
+        assert not (args.tune_et and args.split == 'test'), 'ET thresholds are never chosen on test'
+        if args.tune_et:  # choose T on val; ties -> smallest T
+            sweep = pd.DataFrame({T: et_postprocess(raw, dict.fromkeys(args.models, T)).query('region == "ET"')
+                                  .groupby('model', sort=False).dice.mean() for T in ET_T})
+            best_T = {m: int(t) for m, t in sweep.idxmax(axis=1).items()}
+            json.dump(best_T, open(f'{out}/et_threshold.json', 'w'), indent=1)
+        else:
+            best_T = json.load(open('results/val/et_threshold.json'))  # chosen earlier on val; never re-tuned here
+            assert set(args.models) <= set(best_T), 'run --split val --tune-et for these models first'
+        df = pd.concat([raw.assign(et_pp=False), et_postprocess(raw, best_T).assign(et_pp=True)], ignore_index=True)
+        df.to_csv(f'{out}/per_patient.csv', index=False)
+        seeds = None
+        if (all_raw.seed != 42).any():  # each model's seed-42 T is applied to all of its seeds
+            sd = pd.concat([all_raw.assign(et_pp=False), et_postprocess(all_raw, best_T).assign(et_pp=True)], ignore_index=True)
+            per_seed, seeds = seed_table(sd)
+            per_seed.to_csv(f'{out}/seeds_per_seed.csv', index=False, float_format='%.4f')
+            seeds.to_csv(f'{out}/seeds.csv', index=False, float_format='%.4f')
 
     summ = df.groupby(['et_pp', 'model', 'region'], sort=False)[['dice', 'iou', 'hd95']].agg(['mean', 'std', 'median'])
     summ.columns = ['_'.join(c) for c in summ.columns]
