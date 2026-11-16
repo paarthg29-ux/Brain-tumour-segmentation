@@ -244,10 +244,9 @@ def cacf_maps(args):
         m(torch.from_numpy(img[z:z + 1]).cuda())
     m.keep_attn = False
     P = [p[0].cpu().numpy() for p in m.last_p]  # levels 2-5: [4, s, s]
-    A = m.last_attn[0][0, :, 0].float().cpu().numpy()  # level 2, FLAIR <- T1ce, head 0: [4 categories, 64, 64]
     cats = ['Background', 'Edema', 'Necrosis', 'Enhancing']
-    fig = plt.figure(figsize=(7.2, 7.4))
-    gs = fig.add_gridspec(5, 6, wspace=0.08, hspace=0.25, height_ratios=[1, 1, 1, 1, 1.15], width_ratios=[1.35, 0.45, 1, 1, 1, 1])
+    fig = plt.figure(figsize=(7.2, 5.9))
+    gs = fig.add_gridspec(4, 6, wspace=0.08, hspace=0.25, width_ratios=[1.35, 0.45, 1, 1, 1, 1])
     a = fig.add_subplot(gs[0:2, 0])
     show_mri(a, img[z, 0])
     paint(a, gt[:, z])
@@ -265,17 +264,7 @@ def cacf_maps(args):
             if k == 0:
                 a.set_ylabel(f'P, level {lvl + 2}\n({p.shape[-1]}×{p.shape[-1]})', fontsize=7)
     fig.colorbar(im, ax=fig.axes[2:], shrink=0.5, pad=0.02, label='region probability P')
-    vmax = A.max()
-    for k in range(4):
-        a = fig.add_subplot(gs[4, k + 2])
-        im2 = a.imshow(A[k], cmap='Blues', vmin=0, vmax=vmax, interpolation='nearest')
-        a.set_xticks([]), a.set_yticks([])
-        a.set_xlabel('T1ce channel (key)', fontsize=6)
-        if k == 0:
-            a.set_ylabel('FLAIR channel (query)\nattention, level 2', fontsize=7)
-    fig.colorbar(im2, ax=fig.axes[-4:], shrink=0.8, pad=0.02, label='attention weight')
-    fig.suptitle(f'Dual CACF on test case #{pid.split("_")[-1]}, slice {z}: region maps P and per-category '
-                 f'FLAIR ← T1ce channel attention', fontsize=7.5, color=INK)
+    fig.suptitle(f'Dual CACF on test case #{pid.split("_")[-1]}, slice {z}: region maps P at levels 2-5', fontsize=7.5, color=INK)
     save(fig, 'fig_cacf_maps')
 
 
