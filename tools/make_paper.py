@@ -219,6 +219,6 @@ table('efficiency.tex', ['Model', 'Params (M)', 'GFLOPs', 'ms/slice', 'slices/s'
                   (sp.latency_ms[m], f'{sp.latency_ms[m]:.2f}'), (sp.throughput[m], f'{sp.throughput[m]:.0f}')]) for m in UX],
       [None, None, None, None])
 os.makedirs('paper/figures', exist_ok=True)
-for f in ('architecture', 'qualitative', 'cacf_maps', 'seeds', 'false_et'):
+for f in ('qualitative', 'cacf_maps', 'seeds', 'false_et'):  # architecture: TikZ sources in paper/figures/
     shutil.copy(f'figures/fig_{f}.pdf', f'paper/figures/fig_{f}.pdf')
 print(f'{len(nums)} numbers ->paper/numbers.tex, paper/number_sources.csv; tables -> paper/tables/')

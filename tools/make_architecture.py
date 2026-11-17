@@ -55,7 +55,7 @@ for i, (t, c) in enumerate(steps):
     box(axA, x, y0, w, h, t, c, fs=8.3, bold=(i == 4))
     if i < len(steps) - 1:
         arrow(axA, x + w + 0.04, y0 + h / 2, x + w + gap - 0.04, y0 + h / 2)
-axA.text(x0 + 1 * (w + gap) + w / 2, 0.22, "test used once, at the end", ha="center",
+axA.text(x0 + 1 * (w + gap) + w / 2, 0.22, "test: final evaluation and figures only", ha="center",
          fontsize=7.5, color=SOFT, style="italic")
 axA.text(x0 + 4 * (w + gap) + w / 2, 0.22, "BCE + Dice (+0.2·aux CE), AdamW, cosine, 50 ep",
          ha="center", fontsize=7.5, color=SOFT, style="italic")

@@ -106,23 +106,25 @@ soft object regions to aggregate context, but within one image and over pixels r
 
 % =====================================================================================================
 \section{Method}\label{sec:method}
-Fig.~\ref{fig:arch} gives an overview of the pipeline, the backbone and the \cacf{} block.
+Fig.~\ref{fig:net} shows the Dual-U-Net backbone and Fig.~\ref{fig:cacf} the \cacf{} block.
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[height=0.7\textheight]{figures/fig_architecture.pdf}
-\caption{System overview. (a) Pipeline from BraTS volumes to per-patient 3D evaluation. (b) Dual-U-Net: separate FLAIR and
-T1ce DoubleConv encoders, concatenation fusion at level~1 and \cacf{} at levels~2--5 (the fused level~5 is the bottleneck),
-and a standard U-Net decoder that receives the fused features as skips. Each \cacf{} block has a region head producing
-the maps $P$. (c) The \cacf{} block for the FLAIR~$\leftarrow$~T1ce direction; the T1ce~$\leftarrow$~FLAIR direction is
-symmetric.}
-\label{fig:arch}
+\includegraphics{figures/fig_arch_network.pdf}% natural size: fonts stay 8 pt / 7 pt
+\caption{Dual-U-Net with \cacf. Separate FLAIR and T1ce encoders of DoubleConv blocks (levels L1--L5, channels and
+resolution given per block) are fused at every level: by the concatenation block at L1 and by \cacf{} at L2--L5 (heads
+1, 2, 4, 8). Each \cacf{} block predicts region maps $P$ (eq.~\eqref{eq:p}), supervised by the auxiliary cross-entropy of
+eq.~\eqref{eq:loss}. The fused L5 feature is the bottleneck; the fused L1--L4 features are the skips of a U-Net decoder
+(D4--D1), whose $1\times1$ convolution with sigmoid outputs the WT, TC and ET maps.}
+\label{fig:net}
 \end{figure*}
 
 \subsection{Data pipeline}\label{sec:data}
 We use FLAIR and T1ce only. Each volume is z-score normalised over its brain voxels (non-zero), background stays 0, and
 axial slices are centre-cropped from $240\times240$ to $192\times192$. Labels $\{1,2,4\}$ are mapped to three overlapping
-binary targets WT~$=\{1,2,4\}$, TC~$=\{1,4\}$ and ET~$=\{4\}$.
+binary targets WT~$=\{1,2,4\}$, TC~$=\{1,4\}$ and ET~$=\{4\}$. The network is trained on 2D slices (Section~\ref{sec:split}). At test
+time every brain slice of a patient is segmented, the three sigmoid maps are thresholded at 0.5, and the slices are stacked
+into a 3D volume, padded back to $240\times240$ and scored per patient against the original labels (Section~\ref{sec:metrics}).
 
 \subsection{Dual-U-Net backbone}
 Two encoders without weight sharing process FLAIR and T1ce. Each is a U-Net encoder of DoubleConv blocks (two $3\times3$
@@ -135,6 +137,19 @@ heads. The three variants differ \emph{only} in this block
 (Section~\ref{sec:models}).
 
 \subsection{Category-aware cross-fusion}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics{figures/fig_arch_cacf.pdf}% natural size
+\caption{One \cacf{} block, direction FLAIR~$\leftarrow$~T1ce. The region head turns the concatenated modality features
+into four category maps $P_1,\dots,P_4$ (eq.~\eqref{eq:p}). Queries come from FLAIR, keys and values from T1ce
+(eq.~\eqref{eq:qkv}). Each category $k$ has its own $c\times c$ channel attention $A_k$ (eq.~\eqref{eq:attn}), computed
+with $K\odot P_k^2$ (eq.~\eqref{eq:id1}); the outputs are mixed with $V\odot P_k$ in one matrix product
+(eq.~\eqref{eq:id2}), projected and added to $F_f$ (eq.~\eqref{eq:agg}). The symmetric T1ce~$\leftarrow$~FLAIR direction
+gives $F_{t\leftarrow f}$, and both are fused into the skip $F$ (eq.~\eqref{eq:fuse}).}
+\label{fig:cacf}
+\end{figure*}
+
 \textbf{Region maps.} At each level $l\in\{2,\dots,5\}$, a $1\times1$ convolution (the region head) on the concatenated
 modality features of that level predicts four logits per pixel, one per
 exclusive category $k\in\{$background, edema, necrotic/non-enhancing core, enhancing tumour$\}$:
@@ -181,7 +196,8 @@ $P_k$ scales pixels (columns),
 (Q\odot P_k)(K\odot P_k)^{\top} = Q\,(K\odot P_k^{2})^{\top},\nonumber\\
 \|q_i\odot P_k\|_2^2 = (q_i\odot q_i)\,(P_k^{2})^{\top},
 \label{eq:id1}\\
-\textstyle\sum_k (A_k V)\odot P_k = [A_1\cdots A_4]\,[V\!\odot\! P_1;\dots;V\!\odot\! P_4],
+\textstyle\sum_k (A_k V)\odot P_k = \sum_k A_k\,(V\odot P_k)\nonumber\\
+= [A_1\cdots A_4]\,[V\!\odot\! P_1;\dots;V\!\odot\! P_4],
 \label{eq:id2}
 \end{gather}
 where $q_i$ is the $i$-th row of $Q$. Eq.~\eqref{eq:id1} computes all four affinity matrices and all query norms with
@@ -204,7 +220,7 @@ with a region head ($|\mathcal{S}|=4$), giving targets $y^{s}$:
 % =====================================================================================================
 \section{Experimental Setup}
 
-\subsection{Dataset and split}
+\subsection{Dataset and split}\label{sec:split}
 We use the \V{patients} training cases of BraTS~2020~\cite{menze2015,bakas2017,bakas2018} with a patient-level
 70/15/15 split (seed 42): \V{n.train} training, \V{n.val} validation and \V{n.test} test patients. Training uses all
 \V{tumour.train} training slices containing tumour plus a fixed random 20\% (\V{samples.empty}) of the brain slices without
@@ -235,7 +251,7 @@ checkpoint with the best mean Dice over WT, TC and ET.
       \cacf, whose maps are \emph{not} used in the attention.
 \end{itemize}
 
-\subsection{Metrics and statistics}
+\subsection{Metrics and statistics}\label{sec:metrics}
 Predictions (sigmoid $>0.5$) are padded back to $240\times240$ and scored against the original uncropped labels, so tumour
 voxels lost by the crop count as misses. For each patient and region we compute 3D Dice, IoU and the 95th-percentile Hausdorff
 distance (HD95, mm)~\cite{huttenlocher1993}. We follow the BraTS convention: if prediction and ground truth are both empty,
@@ -275,8 +291,10 @@ In Table~\ref{tab:main} the six models differ little in Dice and more in HD95. D
 \V{p.unet.TC.dice} (TC) and \V{p.unet.ET.dice} (ET) before correction. Of the \V{wil.n} tests, \V{wil.raw} have $p<0.05$ before
 correction and \V{wil.holm} remains significant after Holm correction: Dual \cacf{} has a lower WT HD95 than the capacity-matched
 U-Net (\V{hd.dual_unet_cacf.WT} vs.\ \V{hd.unet_wide.WT}~mm, $p=\V{sig.p}$, Holm $p=\V{sig.holm}$). Dual \cacf{} therefore
-\emph{matches} U-Net and is not significantly better. The capacity-matched wide U-Net has the highest ET Dice
-(\V{dice.unet_wide.ET}) and ET-present Dice (\V{etpres.unet_wide}), above Dual \cacf{} on both.
+\emph{matches} U-Net and is not significantly better. A single-stream U-Net with the same parameter count (U-Net (wide))
+matches or exceeds the dual models on ET (ET Dice \V{dice.unet_wide.ET}, ET-present Dice \V{etpres.unet_wide}), so neither
+extra capacity nor dual encoding explains the ET differences between the dual models; these come from the fusion block's
+behaviour on ET-absent patients (Section~\ref{sec:et}).
 
 Global cross-fusion gives no benefit over simpler fusion: Dual cross reaches ET Dice \V{dice.dual_unet_cross.ET}, below U-Net
 (\V{dice.unet.ET}) and below the attention-free Dual concat (\V{dice.dual_unet_concat.ET}), with mean Dice over regions of

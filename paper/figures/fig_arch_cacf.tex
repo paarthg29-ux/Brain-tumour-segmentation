@@ -1,0 +1,75 @@
+% One CACF block, direction FLAIR <- T1ce (models.py: CrossFusion('cacf') / CrossAttention(cats=4)); symbols as in eqs. (1)-(7).
+% Build: pdflatex fig_arch_cacf.tex (in paper/figures/). Final size <= 7.16 in wide; \footnotesize = 8 pt, \scriptsize = 7 pt.
+\documentclass[tikz,border=0pt]{standalone}
+\usepackage{mathptmx}
+\usepackage{amsmath}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\definecolor{fl}{HTML}{2B7BD6}\definecolor{t1}{HTML}{E8692E}\definecolor{cacf}{HTML}{1AA37A}
+\definecolor{ink}{HTML}{333333}
+\definecolor{pbg}{HTML}{B9C2CC}\definecolor{ped}{HTML}{8FB8E6}\definecolor{pne}{HTML}{F2A97C}\definecolor{pet}{HTML}{3CC79B}
+\begin{document}
+\begin{tikzpicture}[x=1cm,y=1cm, font=\footnotesize, >={Stealth[length=4pt,width=3pt]},
+  blk/.style={draw=#1, fill=#1, rounded corners=2pt, text=white, minimum height=0.62cm, align=center, inner sep=2pt},
+  out/.style={draw=#1, fill=white, rounded corners=2pt, text=#1, minimum height=0.62cm, align=center, inner sep=2pt,
+              line width=0.7pt},
+  flow/.style={->, ink, line width=0.6pt},
+  halo/.style={preaction={draw, white, line width=2.6pt}},
+  aux/.style={->, cacf, line width=0.6pt, dash pattern=on 3pt off 2pt},
+  chip/.style={fill=#1, minimum size=0.42cm, inner sep=0pt, rounded corners=1pt, font=\scriptsize}]
+
+% ---- inputs ----------------------------------------------------------------------------------------------------
+\node[blk=fl, minimum width=1.7cm] (Ff) at (0.9,4.75) {$F_f$ (FLAIR)\\[-1pt]$C\times H\times W$};
+\node[blk=t1, minimum width=1.7cm] (Ft) at (0.9,1.0)  {$F_t$ (T1ce)\\[-1pt]$C\times H\times W$};
+
+% ---- Q and K, V projections (eq. 2) ----------------------------------------------------------------------------
+\node[blk=fl, minimum width=2.55cm] (Qp) at (3.95,4.75) {LN $\to$ $W_q$ $1{\times}1$ $\to$ DW $3{\times}3$};
+\node[blk=t1, minimum width=2.55cm] (Kp) at (3.95,1.0)  {LN $\to$ $W_{kv}$ $1{\times}1$ $\to$ DW $3{\times}3$};
+\node[out=fl, minimum width=0.6cm] (Q)  at (6.2,4.75) {$Q$};
+\node[out=t1, minimum width=0.9cm] (KV) at (6.2,1.0)  {$K,V$};
+\draw[flow] (Ff) -- (Qp); \draw[flow] (Qp) -- (Q);
+\draw[flow] (Ft) -- (Kp); \draw[flow] (Kp) -- (KV);
+
+% ---- region head (eq. 1) ---------------------------------------------------------------------------------------
+\node[blk=cacf, minimum width=3.2cm] (R) at (3.95,2.875) {concat $\to$ $W_r$ $1{\times}1$ $\to$ softmax\\[-1pt]
+  {\scriptsize $P_1$ bg\,$\cdot$\,$P_2$ edema\,$\cdot$\,$P_3$ necr.\,$\cdot$\,$P_4$ enh.}};
+\draw[flow] ($(Ff.south)+(0.2,0)$) |- ($(R.west)+(0,0.12)$);
+\draw[flow] ($(Ft.north)+(0.2,0)$) |- ($(R.west)+(0,-0.12)$);
+\foreach \k/\c [count=\n from 0] in {1/pbg,2/ped,3/pne,4/pet}
+  \node[chip=\c] (P\k) at (6.1+0.46*\n,2.875) {$P_{\k}$};
+\draw[flow] (R) -- (P1);
+\node[font=\scriptsize, anchor=south] at ($(P2.north)!0.5!(P3.north)$) {$\sum_k P_k=1$};
+\node[font=\scriptsize, text=cacf, anchor=north] (AX) at ($(R.south)+(0,-0.3)$) {aux CE ($\times0.2$)};
+\draw[aux] (R.south) -- (AX.north);
+
+% ---- category weighting: K by P_k^2 (eq. 6), V by P_k (eq. 7) --------------------------------------------------
+\node[out=t1, minimum width=1.4cm] (KP) at (9.75,4.0)  {$K\odot P_k^{2}$};
+\node[out=t1, minimum width=1.4cm] (VP) at (9.75,1.75) {$V\odot P_k$};
+\coordinate (kx) at (8.35,1.0);
+\coordinate (px) at (9.75,2.875);
+\draw[flow] (KV.east) -- (kx) |- (KP.west) node[pos=0.25, left, font=\scriptsize] {$K$};
+\draw[flow] (kx) -| (VP.south) node[pos=0.25, below, font=\scriptsize] {$V$};
+\draw[flow, cacf, halo] (P4.east) -- (px) -- (KP.south);
+\draw[flow, cacf] (px) -- (VP.north);
+\fill[cacf] (px) circle (1.3pt);
+\fill[ink] (kx) circle (1.3pt);
+
+% ---- per-category attention (eq. 3) and aggregation (eqs. 4, 7) ------------------------------------------------
+\node[blk=fl!0, draw=fl, fill=fl!8, text=ink, minimum width=4.6cm, minimum height=1.0cm] (A) at (13.2,4.4)
+  {$A_k=\mathrm{softmax}\big(\tau_k\,\nu(Q\odot P_k)\,\nu(K\odot P_k)^{\top}\big)$\\[-1pt]
+   {\scriptsize $k=1,\dots,4$;\; $c\times c$ each}};
+\draw[flow] (Q.east) -- (Q.east -| A.west);
+\draw[flow] (KP.east) -- (KP.east -| A.west);
+\node[blk=t1!0, draw=t1, fill=t1!8, text=ink, minimum width=3.6cm, minimum height=0.8cm] (O) at (13.2,1.75)
+  {$O=\sum_k A_k\,(V\odot P_k)$\\[-1pt]{\scriptsize one batched matmul}};
+\draw[flow] (VP) -- (O);
+\draw[flow] (A) -- (O) node[midway, right, font=\scriptsize] {$A_1,\dots,A_4$};
+
+% ---- projection + residual (eq. 4), fusion of both directions (eq. 5) ------------------------------------------
+\node[blk=fl, minimum width=1.9cm] (W) at (16.95,1.75) {$W_o$ $1{\times}1$\\[-1pt]$+\,F_f$ (residual)};
+\draw[flow] (O) -- (W) node[midway, above, font=\scriptsize] {$O$};
+\node[blk=t1, minimum width=1.9cm] (S) at (16.95,5.0) {$F_{t\leftarrow f}$\\[-1pt]{\scriptsize T1ce $\leftarrow$ FLAIR (sym.)}};
+\node[blk=cacf, minimum width=1.9cm] (C) at (16.95,3.4) {concat $\to$ $W_c$ $1{\times}1$\\[-1pt]$\to F$ (fused skip)};
+\draw[flow] (W) -- (C) node[midway, right, font=\scriptsize] {$F_{f\leftarrow t}$};
+\draw[flow] (S) -- (C);
+\end{tikzpicture}
+\end{document}
