@@ -182,7 +182,7 @@ Checked on the final repository state. "Fixed" marks what was changed; everythin
 4. **Post-hoc reporting choice.** The pre-specified protocol reported post-processed results. Presenting the raw outputs as primary was
    decided after the test results were seen. Both are reported (sections 5 and 7).
 5. **`visualize.py` reads the test split** (inference on test patients, case selection from `results/test/`), after the final evaluation
-   and without tuning anything. CLAUDE.md says only `evaluate.py` touches the test set; the rule and the code disagree. Not changed.
+   and without tuning anything. **Fixed:** CLAUDE.md now states that the test split is read by `evaluate.py` and `visualize.py` (figures only).
 
 **b. Same setup for all models**
 
@@ -219,7 +219,8 @@ Checked on the final repository state. "Fixed" marks what was changed; everythin
 
 **d. Figures**
 
-13. `python visualize.py all` regenerates all 12 figures (PNG + PDF); the PNGs are byte-identical to the committed ones.
+13. `python visualize.py all` regenerates all 12 result figures (PNG + PDF); the PNGs are byte-identical to the committed ones.
+    `python tools/make_architecture.py` regenerates `fig_architecture`.
 14. **Fixed:** `fig_cacf_maps` no longer shows the attention-matrix row (region maps only).
 
 ## 12. Figures
@@ -228,6 +229,7 @@ All in `figures/` as 300-dpi PNG and PDF. Result figures use test results withou
 
 | File | Caption |
 |---|---|
+| `fig_architecture` | System overview: (a) pipeline, (b) Dual-U-Net with CACF at L2–L5, (c) CACF block. |
 | `fig_data_sample` | One training patient, slice with the largest tumour: FLAIR, T1ce and ground truth (WT, TC, ET) on FLAIR. |
 | `fig_data_stats` | Per-patient WT, TC and ET volumes over all 369 patients. |
 | `fig_augment` | One training slice and four augmented versions (FLAIR with WT contour). |

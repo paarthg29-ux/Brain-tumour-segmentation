@@ -17,10 +17,11 @@ Goal: paper-quality, honest results with the MINIMUM code.
 - Normalisation: per-volume z-score over brain voxels (>0); background stays 0.
 - Labels (BraTS 2020 values 0,1,2,4) -> 3 overlapping binary channels: WT = {1,2,4}, TC = {1,4}, ET = {4}. Sigmoid outputs, threshold 0.5.
 - Training samples: all train slices with tumour (WT > 0) + a fixed random 20% (seed 42) of train brain slices with no tumour.
-- split.json: patient-level 70/15/15 train/val/test, seed 42. Every script reads it. ONLY evaluate.py touches the test set.
+- split.json: patient-level 70/15/15 train/val/test, seed 42. Every script reads it. The test split is read only by evaluate.py and visualize.py (figures only); nothing is tuned or selected on test.
 
 ## Files (final)
 prepare_data.py, data.py, models.py, train.py, evaluate.py, visualize.py, figures/, results/, runs/<model>/
+tools/: make_architecture.py (fig_architecture), make_results_md.py (writes RESULTS.md from the CSVs), check_tex.py (checks results/test/*.tex against the CSVs)
 
 ## Models (ablation ladder)
 unet | attn_unet | uxnet_concat | uxnet_cross | uxnet_cross_ds (control: cross + region-head aux loss, unused in attention) | uxnet_cacf (proposed: category-aware cross-fusion)
