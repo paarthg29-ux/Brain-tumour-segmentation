@@ -21,7 +21,8 @@ Goal: paper-quality, honest results with the MINIMUM code.
 
 ## Files (final)
 prepare_data.py, data.py, models.py, train.py, evaluate.py, visualize.py, figures/, results/, runs/<model>/
-tools/: make_architecture.py (fig_architecture), make_results_md.py (writes RESULTS.md from the CSVs), check_tex.py (checks results/test/*.tex against the CSVs)
+tools/: make_architecture.py (fig_architecture), make_results_md.py (writes RESULTS.md from the CSVs), check_tex.py (checks results/test/*.tex against the CSVs), pixel_stats.py (results/train_pixel_stats.csv), make_paper.py (paper/numbers.tex, paper/tables/, paper/number_sources.csv, copies figures)
+paper/: main.tex (IEEEtran; every result number is \V{key} from numbers.tex), refs.bib (verified entries only), main.pdf. Build: pdflatex, bibtex, pdflatex x2 in paper/.
 
 ## Models (ablation ladder)
 unet | attn_unet | uxnet_concat | uxnet_cross | uxnet_cross_ds (control: cross + region-head aux loss, unused in attention) | uxnet_cacf (proposed: category-aware cross-fusion)

@@ -1,0 +1,458 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{xcolor}
+\renewcommand{\topfraction}{0.9}\renewcommand{\dbltopfraction}{0.95}\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.8}\renewcommand{\dblfloatpagefraction}{0.8}
+\setcounter{topnumber}{3}\setcounter{totalnumber}{4}
+
+% Every result number is a macro generated from the CSVs by tools/make_paper.py (paper/numbers.tex);
+% \V{key} prints it and stops the build if the key does not exist. Sources: paper/number_sources.csv.
+\input{numbers}
+\newcommand{\V}[1]{\ifcsname num@#1\endcsname\csname num@#1\endcsname\else\errmessage{Undefined number #1}\fi}
+\newcommand{\pct}[1]{\V{#1}\%}
+\newcommand{\cacf}{\textsc{cacf}}
+
+\begin{document}
+
+\title{Category-Aware Cross-Fusion for Multi-Modal Brain Tumour Segmentation: When Global Cross-Modal Attention Falls Short}
+
+% TODO: confirm the author order with all authors.
+% TODO: faculty guide -- add as co-author here or thank in the Acknowledgment section.
+% TODO: add the corresponding author's e-mail address.
+\author{\IEEEauthorblockN{Ishaanvi Singh, Paarth Gupta, Abhiram NVS, Sathyaa T.S.}
+\IEEEauthorblockA{School of Artificial Intelligence, Amrita Vishwa Vidyapeetham, Faridabad, India\\
+Corresponding author: \textit{e-mail to be added}}}
+
+\maketitle
+
+\begin{abstract}
+Cross-modal attention is a common way to fuse modality-specific encoders in brain tumour segmentation. We argue that global
+cross-modal \emph{channel} attention is a poor fit for this task: its channel statistics are pooled over every pixel, while the
+tumour covers only \pct{pix.WT} of our training pixels and enhancing tumour (ET) \pct{pix.ET}. We propose Category-Aware
+Cross-Fusion (\cacf), which computes channel cross-attention separately for background, edema, necrosis and enhancing tumour
+using learned soft region maps, at \pct{paramgap.dual_unet_cacf.dual_unet_cross} more parameters than global cross-fusion. On
+BraTS~2020 (FLAIR and T1ce, 2D slices, \V{ntest} held-out test patients), a dual-encoder U-Net with \cacf{} reaches Dice
+\V{dice.dual_unet_cacf.WT}/\V{dice.dual_unet_cacf.TC}/\V{dice.dual_unet_cacf.ET} (whole tumour/tumour core/ET) against
+\V{dice.unet.WT}/\V{dice.unet.TC}/\V{dice.unet.ET} for a U-Net; it matches U-Net and is not significantly better (\V{wil.holm} of
+\V{wil.n} Holm-corrected tests is significant). Against global cross-fusion, \cacf{} improves ET in both training seeds
+(mean ET Dice \V{s.dice.dual_unet_cacf.ET} vs.\ \V{s.dice.dual_unet_cross.ET}), but the gain comes from fewer false ET
+detections in the \V{etabsent} test patients without ET; on patients with ET the two are equal (\V{etpres.dual_unet_cacf}
+vs.\ \V{etpres.dual_unet_cross}). A UX-Net backbone and validation-tuned ET post-processing did not help.
+\end{abstract}
+
+\begin{IEEEkeywords}
+brain tumour segmentation, multi-modal MRI, cross-modal attention, feature fusion, BraTS, negative results
+\end{IEEEkeywords}
+
+% =====================================================================================================
+\section{Introduction}
+
+Gliomas are delineated on multi-parametric MRI into three nested regions: whole tumour (WT), tumour core (TC) and enhancing
+tumour (ET)~\cite{menze2015,bakas2017,bakas2018}. Different sequences show different regions: FLAIR shows the edema that defines
+WT, while contrast-enhanced T1 (T1ce) shows the enhancing rim and the necrotic core. Fusing the two is therefore central to the
+task. A recent line of work uses one encoder per modality and fuses them with cross-modal attention; Tang et al.~\cite{tang2025}
+fuse PET and MR features of two UX-Net encoders~\cite{lee2023} with channel-wise (``transposed'') cross-attention~\cite{zamir2022}.
+
+Channel attention computes a $C\times C$ affinity between feature channels by summing products over all $N$ pixels of a feature
+map. In brain tumour MRI most pixels are background or healthy tissue: in our training slices WT covers \pct{pix.WT} of the
+pixels (\pct{pixbrain.WT} of the brain pixels) and ET only \pct{pix.ET}. A single global affinity is therefore estimated almost
+entirely from non-tumour pixels, and the cross-modal relationships that matter for the small sub-regions are diluted. Consistent
+with this, in our experiments global cross-fusion did not outperform a plain U-Net~\cite{ronneberger2015} or a
+parameter-matched concatenation baseline.
+
+We propose Category-Aware Cross-Fusion (\cacf). A lightweight region head predicts soft maps for four mutually exclusive
+categories (background, edema, necrotic/non-enhancing core, enhancing tumour), and channel cross-attention is computed once per
+category with the features weighted by that category's map. Our contributions are:
+\begin{itemize}
+\item \cacf, a category-aware channel cross-attention for multi-modal fusion, with region maps supervised by an auxiliary loss
+      and \pct{paramgap.dual_unet_cacf.dual_unet_cross} more parameters than global cross-fusion
+      (Section~\ref{sec:method}).
+\item Two algebraic identities that compute all per-category attention maps without materialising per-category queries and
+      aggregate them in one matrix product (Section~\ref{sec:impl}).
+\item A controlled ablation on BraTS~2020: three fusion blocks on the same dual-encoder backbones (parameters within 3\%),
+      a capacity-matched U-Net, two backbones, two seeds, per-patient 3D metrics and Holm-corrected paired tests.
+\item An honest account of what the data support: \cacf{} matches but does not beat U-Net; its consistent ET gain over global
+      cross-fusion comes from fewer false ET detections in patients without ET, not from better ET delineation; and two
+      plausible additions (a UX-Net backbone, ET post-processing) did not help.
+\end{itemize}
+
+% =====================================================================================================
+\section{Related Work}
+
+\textbf{Multi-modal brain tumour segmentation.} The BraTS benchmark~\cite{menze2015,bakas2017,bakas2018} established WT/TC/ET
+evaluation on four MRI sequences. U-Net~\cite{ronneberger2015} and its self-configuring variant nnU-Net~\cite{isensee2021}
+remain strong baselines; most methods fuse modalities by stacking them as input channels, as our U-Net baselines do.
+
+\textbf{Attention and transformers for segmentation.} Attention U-Net~\cite{oktay2018} gates skip connections with additive
+spatial attention. Transformer-based models apply self-attention~\cite{vaswani2017} to volumetric segmentation:
+UNETR~\cite{hatamizadeh2022}, Swin UNETR~\cite{hatamizadeh2022swin} and TransBTS~\cite{wang2021}, the last two on BraTS.
+3D UX-Net~\cite{lee2023} replaces attention with large-kernel depthwise convolutions in the style of ConvNeXt~\cite{liu2022}.
+Restormer~\cite{zamir2022} introduced ``transposed'' attention across channels, whose cost is linear in the number of pixels.
+
+\textbf{Cross-modal fusion.} Tang et al.~\cite{tang2025} use two UX-Net encoders, one per modality, and fuse them at every
+stage with bidirectional channel cross-attention; our global cross-fusion baseline follows this design in 2D. RFNet~\cite{ding2021}
+targets missing modalities and introduces region-aware fusion: it predicts tumour-region probability maps and uses them to
+weight the contribution of each available modality within each region. \cacf{} also uses soft region maps, but in a different
+role. RFNet's maps decide \emph{how much} each modality contributes at each location; in \cacf{} they restrict \emph{which
+pixels} are used to estimate the cross-modal channel affinity, so each category gets its own $C\times C$ attention matrix, and
+the outputs are mixed back per pixel by the same maps. Object-contextual representations (OCR)~\cite{yuan2020} similarly use
+soft object regions to aggregate context, but within one image and over pixels rather than across modalities and channels.
+
+% =====================================================================================================
+\section{Method}\label{sec:method}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[height=0.7\textheight]{figures/fig_architecture.pdf}
+\caption{System overview. (a) Pipeline from BraTS volumes to per-patient 3D evaluation. (b) Dual-U-Net: separate FLAIR and
+T1ce DoubleConv encoders, concatenation fusion at level~1 and \cacf{} at levels~2--5 (the fused level~5 is the bottleneck),
+and a standard U-Net decoder that receives the fused features as skips. Each \cacf{} block has a region head producing
+the maps $P$. (c) The \cacf{} block for the FLAIR~$\leftarrow$~T1ce direction; the T1ce~$\leftarrow$~FLAIR direction is
+symmetric.}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{Data pipeline}\label{sec:data}
+We use FLAIR and T1ce only. Each volume is z-score normalised over its brain voxels (non-zero), background stays 0, and
+axial slices are centre-cropped from $240\times240$ to $192\times192$. Labels $\{1,2,4\}$ are mapped to three overlapping
+binary targets WT~$=\{1,2,4\}$, TC~$=\{1,4\}$ and ET~$=\{4\}$ (Fig.~\ref{fig:arch}a).
+
+\subsection{Dual-U-Net backbone}
+Two encoders without weight sharing process FLAIR and T1ce. Each is a U-Net encoder of DoubleConv blocks (two $3\times3$
+conv--BatchNorm--ReLU layers) with $32,64,128,256,512$ channels at resolutions $192,96,48,24,12$ (levels~1--5). At every level
+$l$ a fusion block maps the two modality features $F^l_f, F^l_t \in \mathbb{R}^{C_l\times H_l\times W_l}$ to one fused
+feature, which serves as the skip connection of a standard U-Net decoder; the fused level-5 feature is the bottleneck. Level~1
+is always fused by concatenation, as in Tang et al.~\cite{tang2025} (eq.~20), because attention at full resolution is costly;
+levels~2--5 use the block under study with $1,2,4,8$ heads. The three variants differ \emph{only} in this block
+(Section~\ref{sec:models}).
+
+\subsection{Category-aware cross-fusion}
+\textbf{Region maps.} A $1\times1$ convolution on the concatenated modality features predicts four logits per pixel, one per
+exclusive category $k\in\{$background, edema, necrotic/non-enhancing core, enhancing tumour$\}$:
+\begin{equation}
+P = \mathrm{softmax}_k\!\left(W_r\,[F_f; F_t]\right) \in [0,1]^{4\times H\times W},\quad \textstyle\sum_k P_k = 1.
+\label{eq:p}
+\end{equation}
+
+\textbf{Per-category attention.} For the direction FLAIR~$\leftarrow$~T1ce (queries from FLAIR, keys and values from T1ce),
+\begin{equation}
+Q = \mathrm{DW}\big(W_q\,\mathrm{LN}(F_f)\big),\quad [K;V] = \mathrm{DW}\big(W_{kv}\,\mathrm{LN}(F_t)\big),
+\label{eq:qkv}
+\end{equation}
+where $W$ are $1\times1$ convolutions, DW a $3\times3$ depthwise convolution and LN a channel LayerNorm. $Q,K,V$ are split into
+$h$ heads and flattened to $\mathbb{R}^{c\times N}$ ($c=C/h$, $N=HW$); we drop the head index. With $\nu(\cdot)$ the L2
+normalisation of each channel over the $N$ pixels and a learnable temperature $\tau_k$ per head and category,
+\begin{equation}
+A_k = \mathrm{softmax}\!\left(\tau_k\,\nu(Q\odot P_k)\,\nu(K\odot P_k)^{\top}\right)\in\mathbb{R}^{c\times c},
+\label{eq:attn}
+\end{equation}
+where $\odot P_k$ multiplies every channel by the map $P_k\in\mathbb{R}^{1\times N}$ and the softmax runs over the key channels.
+$A_k$ is thus a channel-to-channel affinity estimated only from the pixels of category~$k$.
+
+\textbf{Aggregation.} Each category's attention is applied to the values and mixed back per pixel by its own map:
+\begin{equation}
+O = \textstyle\sum_{k} \left(A_k V\right)\odot P_k,\qquad F_{f\leftarrow t} = F_f + W_o\,O .
+\label{eq:agg}
+\end{equation}
+
+\textbf{Both directions.} The T1ce~$\leftarrow$~FLAIR direction $F_{t\leftarrow f}$ is computed the same way with the roles of
+the modalities exchanged and its own weights; both directions share $P$. The fused output is
+\begin{equation}
+F = W_c\,[F_{f\leftarrow t};\,F_{t\leftarrow f}].
+\label{eq:fuse}
+\end{equation}
+With a single category and $P\equiv1$, \eqref{eq:attn}--\eqref{eq:fuse} reduce exactly to the global channel cross-fusion of
+\cite{tang2025,zamir2022}, which is our ``cross'' baseline. \cacf{} adds only the region head and three extra temperatures per
+head and direction, i.e.\ \pct{paramgap.dual_unet_cacf.dual_unet_cross} parameters on the Dual-U-Net.
+
+\subsection{Efficient implementation}\label{sec:impl}
+A direct implementation forms $Q\odot P_k$, $K\odot P_k$ for each $k$. Two identities avoid the per-category queries. Since
+$P_k$ scales pixels (columns),
+\begin{gather}
+(Q\odot P_k)(K\odot P_k)^{\top} = Q\,(K\odot P_k^{2})^{\top},\nonumber\\
+\|q_i\odot P_k\|_2^2 = (q_i\odot q_i)\,(P_k^{2})^{\top},
+\label{eq:id1}\\
+\textstyle\sum_k (A_k V)\odot P_k = [A_1\cdots A_4]\,[V\!\odot\! P_1;\dots;V\!\odot\! P_4],
+\label{eq:id2}
+\end{gather}
+where $q_i$ is the $i$-th row of $Q$. Eq.~\eqref{eq:id1} computes all four affinity matrices and all query norms with
+$Q$ itself, so only $K$ and $V$ are expanded per category; eq.~\eqref{eq:id2} performs the aggregation as one matrix product
+over the stacked (category, channel) axis. The cost stays linear in $N$. We additionally recompute the \cacf{} blocks in the
+backward pass (gradient checkpointing~\cite{chen2016}); this saves memory only and does not change the computation.
+
+\subsection{Loss}
+The segmentation loss is binary cross-entropy plus soft Dice~\cite{milletari2016} on the three sigmoid outputs, with Dice
+computed per channel over the whole batch (smoothing~1) and averaged over WT, TC and ET so that ET has equal weight despite its
+small size. Region heads receive an auxiliary cross-entropy against the four-category target derived from the labels and
+nearest-downsampled to each level $s\in\mathcal{S}$:
+\begin{equation}
+\mathcal{L} = \mathcal{L}_{\mathrm{BCE}} + \mathcal{L}_{\mathrm{Dice}} + 0.2\cdot\tfrac{1}{|\mathcal{S}|}\textstyle\sum_{s\in\mathcal{S}}
+\mathrm{CE}\big(P^{s}, y^{s}_{4}\big).
+\label{eq:loss}
+\end{equation}
+
+% =====================================================================================================
+\section{Experimental Setup}
+
+\subsection{Dataset and split}
+We use the \V{patients} training cases of BraTS~2020~\cite{menze2015,bakas2017,bakas2018} with a patient-level
+70/15/15 split (seed 42): \V{n.train} training, \V{n.val} validation and \V{n.test} test patients. Training uses all
+\V{tumour.train} training slices containing tumour plus a fixed random 20\% (\V{samples.empty}) of the brain slices without
+tumour, \V{samples} slices in total. Of the test patients, \V{noet.test} have no ET (validation: \V{noet.val} of \V{n.val}).
+The test split was evaluated once, after all models were trained and all choices made on validation.
+
+\subsection{Training}
+All models are trained with identical code for 50 epochs, batch size 16, AdamW~\cite{loshchilov2019} (learning rate
+$3\times10^{-4}$, weight decay $10^{-4}$), one epoch of linear warm-up followed by per-step cosine decay, and bf16 mixed
+precision. Augmentation consists of random horizontal and vertical flips and a per-modality intensity scale in $[0.9,1.1]$ and
+shift in $[-0.1,0.1]$ on brain voxels. After every epoch we compute per-patient 3D Dice on all validation patients and keep the
+checkpoint with the best mean Dice over WT, TC and ET.
+
+\subsection{Models and controls}\label{sec:models}
+\begin{itemize}
+\item \textbf{U-Net}~\cite{ronneberger2015}: FLAIR and T1ce stacked as input channels, widths $32$--$256$, bottleneck 512.
+\item \textbf{Attention U-Net}~\cite{oktay2018}: U-Net with additive attention gates on the skips.
+\item \textbf{U-Net (wide)}: capacity control with widths $46$--$368$ and bottleneck 736, whose parameter count differs from
+      Dual \cacf{} by \pct{paramgap.unet_wide.dual_unet_cacf}.
+\item \textbf{Dual concat / Dual cross / Dual \cacf}: the Dual-U-Net with, at levels 2--5, a parameter-matched concatenation
+      block ($1\times1$ conv plus a residual pointwise MLP, no attention), global channel cross-fusion~\cite{tang2025}, or
+      \cacf. The variants share all weights outside the fusion blocks and their parameter counts differ by less than 3\%.
+\item \textbf{UX-Net ablation}: the same three fusion blocks on dual 2D UX-Net encoders~\cite{lee2023,tang2025} (widths
+      $48$--$384$, two blocks per stage, LayerScale~\cite{touvron2021} initialised at $10^{-6}$, stochastic
+      depth~\cite{huang2016} rising from 0 to 0.1), fused at all four stages, plus ``UX cross + aux'': cross-fusion with the
+      region heads and auxiliary loss of \cacf, whose maps are \emph{not} used in the attention.
+\end{itemize}
+
+\subsection{Metrics and statistics}
+Predictions (sigmoid $>0.5$) are padded back to $240\times240$ and scored against the original uncropped labels, so tumour
+voxels lost by the crop count as misses. For each patient and region we compute 3D Dice, IoU and the 95th-percentile Hausdorff
+distance (HD95, mm)~\cite{huttenlocher1993}. We follow the BraTS convention: if prediction and ground truth are both empty,
+Dice is 1 and HD95 is 0; if exactly one is empty, Dice is 0 and HD95 is \V{hdmax}~mm (the volume diagonal). Dual \cacf{} is
+compared with each of the other nine models by two-sided Wilcoxon signed-rank tests~\cite{wilcoxon1945} paired by patient
+(3 regions $\times$ 2 metrics, \V{wil.n} tests) with Holm correction~\cite{holm1979}. U-Net, Dual cross and Dual \cacf{} were
+trained with a second seed (1); seeds change initialisation, shuffling and augmentation but not the data subset.
+
+% =====================================================================================================
+\section{Results}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/fig_qualitative.pdf}
+\caption{Four test patients (two at the median Dice of Dual \cacf, the smallest tumour, the hardest case), slice with the
+largest tumour. Overlays: WT (blue), TC (orange), ET (green). Numbers: per-patient 3D Dice WT/TC/ET.}
+\label{fig:qual}
+\end{figure*}
+
+Unless stated otherwise, results are on the \V{ntest} test patients, seed 42, without post-processing.
+
+\begin{table}[t]
+\centering
+\caption{Test results (mean$\pm$std over \V{ntest} patients, seed 42). Best per column and block in bold.}
+\label{tab:main}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\input{tables/main.tex}
+\end{table}
+
+\subsection{Main results}
+Table~\ref{tab:main} shows that all six models lie within a narrow band. Dual \cacf{} has Dice
+\V{dice.dual_unet_cacf.WT}/\V{dice.dual_unet_cacf.TC}/\V{dice.dual_unet_cacf.ET} against
+\V{dice.unet.WT}/\V{dice.unet.TC}/\V{dice.unet.ET} for U-Net, and the lowest mean ET HD95 (\V{hd.dual_unet_cacf.ET} vs.\
+\V{hd.unet.ET}~mm). None of these differences is significant: against U-Net the Dice $p$-values are \V{p.unet.WT.dice} (WT),
+\V{p.unet.TC.dice} (TC) and \V{p.unet.ET.dice} (ET) before correction. Of the \V{wil.n} tests, \V{wil.raw} have $p<0.05$ before
+correction and \V{wil.holm} remains significant after Holm correction: Dual \cacf{} has a lower WT HD95 than the capacity-matched
+U-Net (\V{hd.dual_unet_cacf.WT} vs.\ \V{hd.unet_wide.WT}~mm, $p=\V{sig.p}$, Holm $p=\V{sig.holm}$). Dual \cacf{} therefore
+\emph{matches} U-Net and is not significantly better. The wide U-Net has the highest ET Dice (\V{dice.unet_wide.ET}), so the
+capacity of the dual models alone does not explain their results.
+
+Global cross-fusion gives no benefit over simpler fusion: Dual cross reaches ET Dice \V{dice.dual_unet_cross.ET}, below U-Net
+(\V{dice.unet.ET}) and below the attention-free Dual concat (\V{dice.dual_unet_concat.ET}), with mean Dice over regions of
+\V{meandice.dual_unet_cross} vs.\ \V{meandice.unet} and \V{meandice.dual_unet_concat}.
+
+\subsection{Seeds}
+Table~\ref{tab:seeds} and Fig.~\ref{fig:seeds} report the mean and standard deviation over seeds 42 and 1. Dual \cacf{} has a
+higher ET Dice than Dual cross for both seeds (\V{ps.dice.dual_unet_cacf.ET.42} vs.\ \V{ps.dice.dual_unet_cross.ET.42} and
+\V{ps.dice.dual_unet_cacf.ET.1} vs.\ \V{ps.dice.dual_unet_cross.ET.1}; mean \V{s.dice.dual_unet_cacf.ET} vs.\
+\V{s.dice.dual_unet_cross.ET}) and a lower ET HD95 (\V{s.hd95.dual_unet_cacf.ET} vs.\ \V{s.hd95.dual_unet_cross.ET}~mm).
+U-Net's ET varies strongly between seeds: ET Dice \V{ps.dice.unet.ET.42} and \V{ps.dice.unet.ET.1}, ET HD95
+\V{ps.hd95.unet.ET.42} and \V{ps.hd95.unet.ET.1}~mm. Its seed-1 run thus equals Dual \cacf{} on ET Dice, and with two seeds
+the U-Net vs.\ \cacf{} comparison on ET is not settled.
+
+\begin{table}[t]
+\centering
+\caption{Mean$\pm$std over seeds 42 and 1 (std of two values; test, no post-processing).}
+\label{tab:seeds}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\input{tables/seeds.tex}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_seeds.pdf}
+\caption{Test Dice (left) and HD95 (right) per region, mean$\pm$std over seeds 42 and 1, for U-Net, Dual cross and Dual
+\cacf.}
+\label{fig:seeds}
+\end{figure}
+
+\subsection{Enhancing tumour and false positives}\label{sec:et}
+Of the \V{ntest} test patients, \V{etpresent} have ET and \V{etabsent} have none. For an ET-absent patient, any predicted ET
+voxel gives ET Dice 0 and HD95 \V{hdmax}~mm, otherwise Dice 1 and HD95 0. Table~\ref{tab:et} separates the two groups.
+\textbf{On ET-present patients, Dual \cacf{} and Dual cross are equal} (ET Dice \V{etpres.dual_unet_cacf} vs.\
+\V{etpres.dual_unet_cross}; the paired test on all patients gives $p=\V{p.dual_unet_cross.ET.dice}$), and U-Net is at
+\V{etpres.unet}. \textbf{The ET gain of \cacf{} over global cross-fusion comes from the ET-absent patients}: Dual \cacf{}
+predicts ET in \V{fp.dual_unet_cacf} of the \V{etabsent}, Dual cross in \V{fp.dual_unet_cross} and U-Net in \V{fp.unet}
+(Fig.~\ref{fig:falseet}). It is not better delineation of enhancing tumour. Per-patient results were saved only for
+seed 42, so this decomposition is not available for seed 1. Each ET-absent patient moves the mean ET Dice by
+\V{perpat.dice} and the mean ET HD95 by \V{perpat.hd}~mm, which is why these \V{etabsent} patients dominate the ET means
+and their variance between models and seeds.
+
+\begin{table}[t]
+\centering
+\caption{ET analysis (test, seed 42). ET Dice\textsuperscript{p}: patients with ET ($n=\V{etpresent}$). False ET: ET-absent
+patients ($n=\V{etabsent}$) with any predicted ET voxel, or with at least 50 voxels. HD95 in mm.}
+\label{tab:et}
+\footnotesize\setlength{\tabcolsep}{3pt}
+\input{tables/et.tex}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\columnwidth]{figures/fig_false_et.pdf}
+\caption{The \V{etabsent} test patients without ET: for each model, the axial slice with the most predicted (false) ET (green)
+and the ground-truth whole tumour (dashed). Dual \cacf{} predicts ET in one of the four patients.}
+\label{fig:falseet}
+\end{figure}
+
+\subsection{UX-Net backbone ablation}
+Table~\ref{tab:uxnet} repeats the fusion ablation on dual UX-Net encoders. In 2D this backbone underperforms U-Net: the
+three variants without \cacf{} have lower TC and ET Dice than U-Net (e.g.\ UX cross \V{dice.uxnet_cross.TC} and
+\V{dice.uxnet_cross.ET} vs.\ \V{dice.unet.TC} and \V{dice.unet.ET}) and a higher WT HD95 (\V{hd.uxnet_concat.WT} to
+\V{hd.uxnet_cross.WT}~mm vs.\ \V{hd.unet.WT}~mm). Within the backbone the pattern of the Dual-U-Net repeats: UX \cacf{} has the
+best ET Dice (\V{dice.uxnet_cacf.ET} vs.\ \V{dice.uxnet_cross.ET} for UX cross) with false ET in \V{fp.uxnet_cacf} of
+\V{etabsent} ET-absent patients against \V{fp.uxnet_cross}, and ET-present Dice \V{etpres.uxnet_cacf} vs.\
+\V{etpres.uxnet_cross} (Table~\ref{tab:et}). The control ``UX cross + aux'', which trains the same region heads but does not
+use them in the attention, reaches ET Dice \V{dice.uxnet_cross_ds.ET} with false ET in \V{fp.uxnet_cross_ds}; the auxiliary
+supervision alone does not reproduce the effect of \cacf. The mean Dice over regions of UX \cacf{} is
+\V{meandice.uxnet_cacf}, against \V{meandice.unet} for U-Net.
+
+\begin{table}[t]
+\centering
+\caption{UX-Net backbone ablation (test, seed 42); U-Net repeated for reference. Best per column and block in bold.}
+\label{tab:uxnet}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\input{tables/uxnet.tex}
+\end{table}
+
+\subsection{ET post-processing}
+A common post-processing step removes the predicted ET when its volume is below a threshold $T$. We chose $T$ per model on
+validation from $\{0,50,100,200,300,500\}$ voxels by mean ET Dice. On validation it helped every model (Dual \cacf{}:
+ET Dice \V{val.et.dual_unet_cacf}$\to$\V{val.etpp.dual_unet_cacf}), but it did not transfer to test (Table~\ref{tab:pp}):
+ET Dice on ET-present patients fell for all \V{pp.fell} models and ET HD95 rose for \V{pp.hdrose} of \V{nmodels}; for Dual
+\cacf{} the ET HD95 went from \V{hd.dual_unet_cacf.ET} to \V{pphd.dual_unet_cacf}~mm. The thresholds remove small true ET as
+well as false ET, and the validation split contains more ET-absent patients (\V{noet.val} of \V{n.val}) than the test split
+(\V{noet.test} of \V{n.test}), which plausibly explains the gap. We therefore report raw outputs as primary.
+
+\begin{table}[t]
+\centering
+\caption{ET post-processing with validation-chosen $T$ (voxels) on test: before$\to$after.}
+\label{tab:pp}
+\footnotesize\setlength{\tabcolsep}{3pt}
+\input{tables/postproc.tex}
+\end{table}
+
+\subsection{Efficiency}
+Table~\ref{tab:eff} lists parameters, GFLOPs per $192\times192$ slice, batch-1 latency and batch-32 throughput (bf16, laptop
+GPU). \cacf{} costs throughput rather than parameters: Dual \cacf{} processes \V{throughput.dual_unet_cacf} slices/s against
+\V{throughput.dual_unet_cross} for Dual cross and \V{throughput.unet} for U-Net.
+
+\begin{table}[t]
+\centering
+\caption{Efficiency per $192\times192$ slice (bf16, RTX~4050 Laptop GPU). Latency at batch 1, throughput at batch 32.}
+\label{tab:eff}
+\footnotesize\setlength{\tabcolsep}{4pt}
+\input{tables/efficiency.tex}
+\end{table}
+
+\subsection{Qualitative results and region maps}
+Fig.~\ref{fig:qual} shows four test patients. In the two median cases the models differ mainly at the WT boundary and, for
+patient \#304 (no ET), in whether false ET is predicted. Fig.~\ref{fig:maps} shows the region maps $P$ of Dual \cacf{} on a
+median case: at levels 2 and 3 the enhancing map forms a ring that follows the enhancing rim visible on T1ce, the necrosis map
+covers the core inside it, and the edema map surrounds the core; at levels 4 and 5 the maps are coarse versions of the same
+layout.
+
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{figures/fig_cacf_maps.pdf}
+\caption{Region maps $P$ of Dual \cacf{} (background, edema, necrosis, enhancing) at levels 2--5 for one median test patient,
+with FLAIR plus ground truth and T1ce.}
+\label{fig:maps}
+\end{figure}
+
+% =====================================================================================================
+\section{Discussion}
+
+\textbf{Why global attention falls short.} A channel affinity $\nu(Q)\nu(K)^\top$ sums products over all pixels, so its
+entries are dominated by background and healthy tissue when the tumour occupies \pct{pix.WT} of the pixels. Whatever
+cross-modal channel relation is useful for enhancing tumour (\pct{pix.ET} of the pixels) contributes little to it. In our
+experiments, global cross-fusion was no better than a parameter-matched concatenation on either backbone, which fits this
+explanation, although our experiments do not isolate it as the cause.
+
+\textbf{What \cacf{} changes.} Restricting each affinity to one category's pixels (eq.~\eqref{eq:attn}) gives the enhancing
+category its own attention, estimated from the pixels the region head believes enhance. The region maps are anatomically
+plausible (Fig.~\ref{fig:maps}). The measured effect is specific: on both backbones \cacf{} predicts ET in fewer ET-absent
+patients than global cross-fusion, while on ET-present patients delineation is unchanged. A plausible reading is that a
+separate enhancing-category affinity, computed from a near-empty map, makes spurious ET responses less likely, but our data
+show the outcome, not the mechanism.
+
+\textbf{Why ET-absent patients dominate.} Under the BraTS convention a single false ET voxel in an ET-absent patient costs a full
+Dice point and \V{hdmax}~mm of HD95 for that patient. With \V{etabsent} such patients among \V{ntest}, each one shifts the mean
+ET Dice by \V{perpat.dice} and the mean ET HD95 by \V{perpat.hd}~mm, more than most differences between models in
+Table~\ref{tab:main}. Reported ET means on small test sets should therefore be read together with the ET-present Dice and the
+false-positive counts, as in Table~\ref{tab:et}.
+
+% =====================================================================================================
+\section{Limitations}
+\begin{itemize}
+\item \textbf{2D slices} without through-plane context, and only FLAIR and T1ce; 3D models with all four sequences are the
+      standard on BraTS.
+\item \textbf{Two seeds} for three models and one for the rest; standard deviations come from two values.
+\item \textbf{\V{ntest} test patients}, of which \V{etabsent} have no ET, from a \textbf{single dataset} (BraTS 2020 training
+      data); no external validation.
+\item \textbf{No nnU-Net~\cite{isensee2021} comparison}; our U-Net is a strong but not self-configured baseline.
+\item On the Dual-U-Net we have no ``cross + aux'' control; that control exists only on the UX-Net backbone.
+\item \textbf{Compute}: training on a 6~GB laptop GPU limited model size, batch size and the number of runs.
+\item \textbf{Software}: all runs use PyTorch 2.14.1, but some were trained with a CUDA~13.2 build and others with a CUDA~13.0
+      build (U-Net seed 42 and Attention U-Net on 13.2; the Dual-U-Net family, U-Net (wide) and all seed-1 runs on 13.0; the
+      UX-Net runs: three started on 13.2 and continued on 13.0, one ran on 13.0). Eight of thirteen runs were resumed from checkpoints without
+      restoring the random-number state.
+\item The decision to report results without post-processing as primary was made after the test results were seen; both are
+      reported.
+\end{itemize}
+
+% =====================================================================================================
+\section{Conclusion}
+Global cross-modal channel attention, applied to brain tumour MRI where the tumour is a small fraction of the image, did not
+outperform a U-Net or a parameter-matched concatenation in our experiments. Category-aware cross-fusion computes the cross-modal
+channel attention separately per tumour category at negligible parameter cost. It matches U-Net without being significantly
+better, and its consistent ET advantage over global cross-fusion comes from fewer false ET detections in patients without ET
+rather than from better ET delineation. A UX-Net backbone and validation-tuned ET post-processing did not help. Future work
+should test \cacf{} in 3D with all four sequences, more seeds, larger and external test sets, and against nnU-Net.
+
+\section*{Reproducibility Statement}
+All code (data preparation, models, training, evaluation, figures and the scripts that generate every number and table in this
+paper from the saved result files) is available at \texttt{\%TODO: repository URL}. The patient-level split is fixed in
+\texttt{split.json} (seed 42); all runs use seed 42 and the second-seed runs seed 1. Training and evaluation ran on one NVIDIA
+RTX~4050 Laptop GPU (6~GB); evaluation used Python 3.11, PyTorch 2.14.1 and MONAI 1.6.1 (HD95), and the training
+environments are listed in the Limitations. \texttt{tools/make\_paper.py} regenerates every result number and table of this
+paper from the result files and lists the source of each number.
+
+% TODO: Acknowledgment (faculty guide, if not a co-author).
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}

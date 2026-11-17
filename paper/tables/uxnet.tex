@@ -1,0 +1,19 @@
+\begin{tabular}{lccc}
+\toprule
+Model & WT & TC & ET \\
+\midrule
+\multicolumn{4}{l}{\textit{Dice} $\uparrow$} \\
+U-Net & 0.890$\pm$0.102 & \textbf{0.836$\pm$0.163} & 0.753$\pm$0.265 \\
+UX concat & \textbf{0.896$\pm$0.075} & 0.831$\pm$0.176 & 0.742$\pm$0.262 \\
+UX cross & 0.888$\pm$0.095 & 0.832$\pm$0.157 & 0.738$\pm$0.275 \\
+UX cross + aux & 0.886$\pm$0.096 & 0.832$\pm$0.170 & 0.730$\pm$0.285 \\
+UX CACF & 0.888$\pm$0.092 & 0.817$\pm$0.196 & \textbf{0.777$\pm$0.221} \\
+\midrule
+\multicolumn{4}{l}{\textit{HD95 (mm)} $\downarrow$} \\
+U-Net & 12.18$\pm$18.93 & 9.68$\pm$13.96 & 27.70$\pm$84.90 \\
+UX concat & 18.86$\pm$24.18 & 9.92$\pm$14.32 & 28.54$\pm$84.29 \\
+UX cross & 20.81$\pm$25.07 & 9.50$\pm$13.04 & 26.73$\pm$84.04 \\
+UX cross + aux & 19.70$\pm$23.97 & 11.60$\pm$18.14 & 27.54$\pm$83.98 \\
+UX CACF & \textbf{11.39$\pm$19.05} & \textbf{8.79$\pm$14.30} & \textbf{12.44$\pm$50.07} \\
+\bottomrule
+\end{tabular}

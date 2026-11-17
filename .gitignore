@@ -9,3 +9,12 @@ legacy/*.pth
 *.pdf
 *.pptx
 !figures/**
+!paper/figures/**
+!paper/main.pdf
+paper/*.aux
+paper/*.log
+paper/*.bbl
+paper/*.blg
+paper/*.out
+paper/build.log
+paper/used_keys.txt

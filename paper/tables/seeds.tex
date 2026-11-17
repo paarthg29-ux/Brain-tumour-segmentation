@@ -1,0 +1,15 @@
+\begin{tabular}{lccc}
+\toprule
+Model & WT & TC & ET \\
+\midrule
+\multicolumn{4}{l}{\textit{Dice} $\uparrow$} \\
+U-Net & 0.891$\pm$0.001 & 0.842$\pm$0.010 & 0.770$\pm$0.023 \\
+Dual cross & \textbf{0.895$\pm$0.000} & 0.841$\pm$0.006 & 0.751$\pm$0.004 \\
+Dual CACF (ours) & 0.892$\pm$0.002 & \textbf{0.851$\pm$0.000} & \textbf{0.786$\pm$0.002} \\
+\midrule
+\multicolumn{4}{l}{\textit{HD95 (mm)} $\downarrow$} \\
+U-Net & 12.98$\pm$1.14 & 9.25$\pm$0.61 & 20.32$\pm$10.44 \\
+Dual cross & 11.87$\pm$0.83 & 7.60$\pm$0.06 & 25.87$\pm$0.34 \\
+Dual CACF (ours) & \textbf{10.40$\pm$3.54} & \textbf{6.71$\pm$1.38} & \textbf{11.53$\pm$0.27} \\
+\bottomrule
+\end{tabular}

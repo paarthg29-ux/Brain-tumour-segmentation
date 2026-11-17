@@ -1,0 +1,17 @@
+\begin{tabular}{lcccc}
+\toprule
+Model & Params (M) & GFLOPs & ms/slice & slices/s \\
+\midrule
+U-Net & 7.76 & 13.56 & 4.94 & 537 \\
+Attention U-Net & 7.85 & 13.87 & 5.76 & 462 \\
+U-Net (wide) & 16.04 & 28.00 & 3.83 & 280 \\
+Dual concat & 15.98 & 22.09 & 7.33 & 250 \\
+Dual cross & 16.04 & 22.79 & 16.34 & 165 \\
+Dual CACF (ours) & 16.05 & 24.53 & 16.94 & 129 \\
+\midrule
+UX concat & 11.02 & 15.04 & 12.82 & 215 \\
+UX cross & 11.07 & 15.46 & 24.70 & 159 \\
+UX cross + aux & 11.07 & 15.47 & 21.80 & 158 \\
+UX CACF & 11.07 & 16.45 & 21.46 & 136 \\
+\bottomrule
+\end{tabular}

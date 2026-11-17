@@ -1,0 +1,86 @@
+key,value,source
+dice.dual_unet_cacf.ET,0.785,"results/test/per_patient.csv (et_pp=False): mean dice, dual_unet_cacf, ET"
+dice.dual_unet_cacf.TC,0.851,"results/test/per_patient.csv (et_pp=False): mean dice, dual_unet_cacf, TC"
+dice.dual_unet_cacf.WT,0.890,"results/test/per_patient.csv (et_pp=False): mean dice, dual_unet_cacf, WT"
+dice.dual_unet_concat.ET,0.768,"results/test/per_patient.csv (et_pp=False): mean dice, dual_unet_concat, ET"
+dice.dual_unet_cross.ET,0.749,"results/test/per_patient.csv (et_pp=False): mean dice, dual_unet_cross, ET"
+dice.unet.ET,0.753,"results/test/per_patient.csv (et_pp=False): mean dice, unet, ET"
+dice.unet.TC,0.836,"results/test/per_patient.csv (et_pp=False): mean dice, unet, TC"
+dice.unet.WT,0.890,"results/test/per_patient.csv (et_pp=False): mean dice, unet, WT"
+dice.unet_wide.ET,0.791,"results/test/per_patient.csv (et_pp=False): mean dice, unet_wide, ET"
+dice.uxnet_cacf.ET,0.777,"results/test/per_patient.csv (et_pp=False): mean dice, uxnet_cacf, ET"
+dice.uxnet_cross.ET,0.738,"results/test/per_patient.csv (et_pp=False): mean dice, uxnet_cross, ET"
+dice.uxnet_cross.TC,0.832,"results/test/per_patient.csv (et_pp=False): mean dice, uxnet_cross, TC"
+dice.uxnet_cross_ds.ET,0.730,"results/test/per_patient.csv (et_pp=False): mean dice, uxnet_cross_ds, ET"
+etabsent,4,results/test/et_false_positives.csv et_absent_n
+etpres.dual_unet_cacf,0.788,"results/test/et_false_positives.csv et_present_dice, et_pp=False, dual_unet_cacf"
+etpres.dual_unet_cross,0.787,"results/test/et_false_positives.csv et_present_dice, et_pp=False, dual_unet_cross"
+etpres.unet,0.792,"results/test/et_false_positives.csv et_present_dice, et_pp=False, unet"
+etpres.uxnet_cacf,0.779,"results/test/et_false_positives.csv et_present_dice, et_pp=False, uxnet_cacf"
+etpres.uxnet_cross,0.775,"results/test/et_false_positives.csv et_present_dice, et_pp=False, uxnet_cross"
+etpresent,52,results/test/et_false_positives.csv et_present_n
+fp.dual_unet_cacf,1,"results/test/et_false_positives.csv et_absent_fp_any, et_pp=False, dual_unet_cacf"
+fp.dual_unet_cross,3,"results/test/et_false_positives.csv et_absent_fp_any, et_pp=False, dual_unet_cross"
+fp.unet,3,"results/test/et_false_positives.csv et_absent_fp_any, et_pp=False, unet"
+fp.uxnet_cacf,1,"results/test/et_false_positives.csv et_absent_fp_any, et_pp=False, uxnet_cacf"
+fp.uxnet_cross,3,"results/test/et_false_positives.csv et_absent_fp_any, et_pp=False, uxnet_cross"
+fp.uxnet_cross_ds,3,"results/test/et_false_positives.csv et_absent_fp_any, et_pp=False, uxnet_cross_ds"
+hd.dual_unet_cacf.ET,11.72,"results/test/per_patient.csv (et_pp=False): mean hd95, dual_unet_cacf, ET"
+hd.dual_unet_cacf.WT,12.90,"results/test/per_patient.csv (et_pp=False): mean hd95, dual_unet_cacf, WT"
+hd.unet.ET,27.70,"results/test/per_patient.csv (et_pp=False): mean hd95, unet, ET"
+hd.unet.WT,12.18,"results/test/per_patient.csv (et_pp=False): mean hd95, unet, WT"
+hd.unet_wide.WT,18.63,"results/test/per_patient.csv (et_pp=False): mean hd95, unet_wide, WT"
+hd.uxnet_concat.WT,18.86,"results/test/per_patient.csv (et_pp=False): mean hd95, uxnet_concat, WT"
+hd.uxnet_cross.WT,20.81,"results/test/per_patient.csv (et_pp=False): mean hd95, uxnet_cross, WT"
+hdmax,373.13,evaluate.py HD_MAX
+meandice.dual_unet_concat,0.836,"results/test/per_patient.csv (et_pp=False): mean dice over regions and patients, dual_unet_concat"
+meandice.dual_unet_cross,0.827,"results/test/per_patient.csv (et_pp=False): mean dice over regions and patients, dual_unet_cross"
+meandice.unet,0.826,"results/test/per_patient.csv (et_pp=False): mean dice over regions and patients, unet"
+meandice.uxnet_cacf,0.827,"results/test/per_patient.csv (et_pp=False): mean dice over regions and patients, uxnet_cacf"
+n.test,56,split.json: len(test)
+n.train,258,split.json: len(train)
+n.val,55,split.json: len(val)
+nmodels,10,number of models evaluated (results/test/speed.csv rows)
+noet.test,4,"cache/index.json vol_cc[ET] == 0, test patients"
+noet.val,8,"cache/index.json vol_cc[ET] == 0, val patients"
+ntest,56,results/test/per_patient.csv (et_pp=False): patients
+p.dual_unet_cross.ET.dice,0.25,"results/test/wilcoxon.csv: p_value, cacf vs dual_unet_cross, ET dice"
+p.unet.ET.dice,0.57,"results/test/wilcoxon.csv: p_value, cacf vs unet, ET dice"
+p.unet.TC.dice,0.05,"results/test/wilcoxon.csv: p_value, cacf vs unet, TC dice"
+p.unet.WT.dice,0.48,"results/test/wilcoxon.csv: p_value, cacf vs unet, WT dice"
+paramgap.dual_unet_cacf.dual_unet_cross,0.049,results/test/speed.csv 100*|params_m[dual_unet_cacf]-params_m[dual_unet_cross]|/params_m[dual_unet_cross]
+paramgap.unet_wide.dual_unet_cacf,0.083,results/test/speed.csv 100*|params_m[unet_wide]-params_m[dual_unet_cacf]|/params_m[dual_unet_cacf]
+patients,369,cache/index.json: number of patients
+perpat.dice,0.018,1 / 56 test patients (results/test/per_patient.csv (et_pp=False))
+perpat.hd,6.7,evaluate.py HD_MAX / 56 test patients
+pix.ET,0.66,results/train_pixel_stats.csv frac_all[ET] x 100
+pix.WT,3.35,results/train_pixel_stats.csv frac_all[WT] x 100
+pixbrain.WT,9.6,results/train_pixel_stats.csv frac_brain[WT] x 100
+pp.fell,10,results/test/et_false_positives.csv: models whose et_present_dice fell with et_pp
+pp.hdrose,6,results/test/per_patient.csv: models whose mean ET hd95 rose with et_pp
+pphd.dual_unet_cacf,30.16,"results/test/per_patient.csv (et_pp=True): mean ET hd95, dual_unet_cacf"
+ps.dice.dual_unet_cacf.ET.1,0.787,"results/test/seeds_per_seed.csv (et_pp=False) dice, dual_unet_cacf, ET, seed 1"
+ps.dice.dual_unet_cacf.ET.42,0.785,"results/test/seeds_per_seed.csv (et_pp=False) dice, dual_unet_cacf, ET, seed 42"
+ps.dice.dual_unet_cross.ET.1,0.754,"results/test/seeds_per_seed.csv (et_pp=False) dice, dual_unet_cross, ET, seed 1"
+ps.dice.dual_unet_cross.ET.42,0.749,"results/test/seeds_per_seed.csv (et_pp=False) dice, dual_unet_cross, ET, seed 42"
+ps.dice.unet.ET.1,0.786,"results/test/seeds_per_seed.csv (et_pp=False) dice, unet, ET, seed 1"
+ps.dice.unet.ET.42,0.753,"results/test/seeds_per_seed.csv (et_pp=False) dice, unet, ET, seed 42"
+ps.hd95.unet.ET.1,12.94,"results/test/seeds_per_seed.csv (et_pp=False) hd95, unet, ET, seed 1"
+ps.hd95.unet.ET.42,27.70,"results/test/seeds_per_seed.csv (et_pp=False) hd95, unet, ET, seed 42"
+s.dice.dual_unet_cacf.ET,0.786,"results/test/seeds.csv (et_pp=False) dice_mean, dual_unet_cacf, ET"
+s.dice.dual_unet_cross.ET,0.751,"results/test/seeds.csv (et_pp=False) dice_mean, dual_unet_cross, ET"
+s.hd95.dual_unet_cacf.ET,11.53,"results/test/seeds.csv (et_pp=False) hd95_mean, dual_unet_cacf, ET"
+s.hd95.dual_unet_cross.ET,25.87,"results/test/seeds.csv (et_pp=False) hd95_mean, dual_unet_cross, ET"
+samples,20775,results/train_pixel_stats.csv samples
+samples.empty,3704,results/train_pixel_stats.csv samples - train tumour slices
+sig.holm,0.029,"results/test/wilcoxon.csv: p_holm, cacf vs unet_wide, WT hd95"
+sig.p,0.00053,"results/test/wilcoxon.csv: p_value, cacf vs unet_wide, WT hd95"
+throughput.dual_unet_cacf,129,results/test/speed.csv throughput[dual_unet_cacf]
+throughput.dual_unet_cross,165,results/test/speed.csv throughput[dual_unet_cross]
+throughput.unet,537,results/test/speed.csv throughput[unet]
+tumour.train,17071,"cache/index.json wt_pixels > 0, train patients"
+val.et.dual_unet_cacf,0.726,"results/val/summary.csv dice_mean, ET, et_pp=False, dual_unet_cacf"
+val.etpp.dual_unet_cacf,0.807,"results/val/summary.csv dice_mean, ET, et_pp=True, dual_unet_cacf"
+wil.holm,1,results/test/wilcoxon.csv (et_pp=False): p_holm < 0.05
+wil.n,54,results/test/wilcoxon.csv (et_pp=False): rows
+wil.raw,9,results/test/wilcoxon.csv (et_pp=False): p_value < 0.05
