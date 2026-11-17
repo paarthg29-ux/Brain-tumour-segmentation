@@ -9,6 +9,7 @@ dice.unet.TC,0.836,"results/test/per_patient.csv (et_pp=False): mean dice, unet,
 dice.unet.WT,0.890,"results/test/per_patient.csv (et_pp=False): mean dice, unet, WT"
 dice.unet_wide.ET,0.791,"results/test/per_patient.csv (et_pp=False): mean dice, unet_wide, ET"
 dice.uxnet_cacf.ET,0.777,"results/test/per_patient.csv (et_pp=False): mean dice, uxnet_cacf, ET"
+dice.uxnet_cacf.TC,0.817,"results/test/per_patient.csv (et_pp=False): mean dice, uxnet_cacf, TC"
 dice.uxnet_cross.ET,0.738,"results/test/per_patient.csv (et_pp=False): mean dice, uxnet_cross, ET"
 dice.uxnet_cross.TC,0.832,"results/test/per_patient.csv (et_pp=False): mean dice, uxnet_cross, TC"
 dice.uxnet_cross_ds.ET,0.730,"results/test/per_patient.csv (et_pp=False): mean dice, uxnet_cross_ds, ET"
@@ -16,6 +17,7 @@ etabsent,4,results/test/et_false_positives.csv et_absent_n
 etpres.dual_unet_cacf,0.788,"results/test/et_false_positives.csv et_present_dice, et_pp=False, dual_unet_cacf"
 etpres.dual_unet_cross,0.787,"results/test/et_false_positives.csv et_present_dice, et_pp=False, dual_unet_cross"
 etpres.unet,0.792,"results/test/et_false_positives.csv et_present_dice, et_pp=False, unet"
+etpres.unet_wide,0.794,"results/test/et_false_positives.csv et_present_dice, et_pp=False, unet_wide"
 etpres.uxnet_cacf,0.779,"results/test/et_false_positives.csv et_present_dice, et_pp=False, uxnet_cacf"
 etpres.uxnet_cross,0.775,"results/test/et_false_positives.csv et_present_dice, et_pp=False, uxnet_cross"
 etpresent,52,results/test/et_false_positives.csv et_present_n
@@ -46,7 +48,7 @@ noet.val,8,"cache/index.json vol_cc[ET] == 0, val patients"
 ntest,56,results/test/per_patient.csv (et_pp=False): patients
 p.dual_unet_cross.ET.dice,0.25,"results/test/wilcoxon.csv: p_value, cacf vs dual_unet_cross, ET dice"
 p.unet.ET.dice,0.57,"results/test/wilcoxon.csv: p_value, cacf vs unet, ET dice"
-p.unet.TC.dice,0.05,"results/test/wilcoxon.csv: p_value, cacf vs unet, TC dice"
+p.unet.TC.dice,0.051,"results/test/wilcoxon.csv: p_value, cacf vs unet, TC dice"
 p.unet.WT.dice,0.48,"results/test/wilcoxon.csv: p_value, cacf vs unet, WT dice"
 paramgap.dual_unet_cacf.dual_unet_cross,0.049,results/test/speed.csv 100*|params_m[dual_unet_cacf]-params_m[dual_unet_cross]|/params_m[dual_unet_cross]
 paramgap.unet_wide.dual_unet_cacf,0.083,results/test/speed.csv 100*|params_m[unet_wide]-params_m[dual_unet_cacf]|/params_m[dual_unet_cacf]

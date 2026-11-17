@@ -190,7 +190,7 @@ arrow(axC, 9.9, 2.85, 10.6, 2.86, c=C_CACF, ls=(0, (3, 2)))
 
 # per-category attention
 box(axC, 14.4, 6.4, 4.4, 1.9,
-    "per-category channel attention\nAₖ = softmax( τₖ · Q (K⊙Pₖ²)ᵀ )\n4 matrices of  C/h × C/h", C_CACF, fs=8.3)
+    "per-category channel attention\nAₖ = softmax(τₖ ν(Q⊙Pₖ) ν(K⊙Pₖ)ᵀ)\n4 matrices, C/h × C/h", C_CACF, fs=7.9)
 line(axC, [6.2, 13.9], [7.75, 7.75], c=C_FL); arrow(axC, 13.9, 7.75, 14.38, 7.75, c=C_FL)
 line(axC, [13.4, 13.95], [2.43, 2.43], c=C_T1); line(axC, [13.95, 13.95], [2.43, 6.9], c=C_T1)
 arrow(axC, 13.95, 6.9, 14.38, 6.9, c=C_T1)
@@ -215,7 +215,7 @@ box(axC, 23.0, 3.6, 2.6, 1.4, "concat\n→ 1×1 conv\nfused skip  C ch", C_CACF,
 arrow(axC, 22.2, 2.95, 23.0, 3.95, c=C_CACF); arrow(axC, 22.2, 5.75, 23.0, 4.7, c=C_CACF)
 
 axC.text(13.0, 0.18,
-         "Cost: linear in pixels (C×C attention, not HW×HW)  ·  <0.5% extra params vs. global cross-fusion  ·  identities avoid 4 copies of Q:  "
+         "Cost: linear in pixels (C×C attention, not HW×HW)  ·  +0.049% params vs. global cross-fusion  ·  ν = L2 norm over pixels  ·  identities avoid 4 copies of Q:  "
          "(Q⊙P)(K⊙P)ᵀ = Q(K⊙P²)ᵀ,   Σₖ Pₖ⊙(AₖV) = Σₖ Aₖ(V⊙Pₖ)",
          ha="center", fontsize=7.4, color=SOFT)
 

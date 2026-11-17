@@ -206,8 +206,9 @@ def boundary(args):
 def false_et(args):
     d, names = results(), ['unet', 'dual_unet_cross', 'dual_unet_cacf']
     absent = d[(d.model == 'dual_unet_cacf') & (d.region == 'ET') & (d.gt_voxels == 0)].patient.tolist()
-    fig, ax = plt.subplots(len(absent), 3, figsize=(4.6, 1.55 * len(absent) + 0.4), gridspec_kw=dict(wspace=0.04, hspace=0.18))
-    ax = np.atleast_2d(ax)
+    # sized for one column (3.5 in): rows = models, columns = patients
+    fig, ax = plt.subplots(3, len(absent), figsize=(3.5, 0.95 * 3 + 0.2), gridspec_kw=dict(wspace=0.04, hspace=0.06))
+    ax = np.atleast_2d(ax).T  # ax[patient, model]
     for i, pid in enumerate(absent):
         img, gt = volume(pid)
         for j, n in enumerate(names):
@@ -220,16 +221,16 @@ def false_et(args):
             ax[i, j].imshow(np.ma.masked_equal(q[2, z][rs, cs].astype(int), 0), cmap=ListedColormap([REGIONS['ET'][1]]),
                             vmin=0.5, vmax=1.5, interpolation='nearest')
             n_et = int(d[(d.model == n) & (d.patient == pid) & (d.region == 'ET')].pred_voxels.iloc[0])
-            ax[i, j].text(0.5, 0.02, f'false ET: {n_et} vox' if n_et else 'no ET predicted', transform=ax[i, j].transAxes,
-                          ha='center', va='bottom', fontsize=5.5, color='white')
-            if i == 0:
-                ax[i, j].set_title(LABEL[n], fontsize=7.5)
-        ax[i, 0].text(-0.05, 0.5, f'#{pid.split("_")[-1]}', transform=ax[i, 0].transAxes, rotation=90, ha='right',
-                      va='center', fontsize=6.5, color=INK)
+            ax[i, j].text(0.5, 0.02, f'{n_et} vox' if n_et else 'no ET', transform=ax[i, j].transAxes,
+                          ha='center', va='bottom', fontsize=6, color='white')
+            if j == 0:
+                ax[i, j].set_title(f'#{pid.split("_")[-1]}', fontsize=7)
+        for j, n in enumerate(names):
+            ax[0, j].text(-0.06, 0.5, LABEL[n], transform=ax[0, j].transAxes, rotation=90, ha='right', va='center',
+                          fontsize=7, color=INK)
     fig.legend(handles=[Patch(color=REGIONS['ET'][1], label='predicted ET (false positive)'),
                         Line2D([], [], color=INK, ls='--', label='GT whole tumour')], loc='lower center', ncol=2, fontsize=6.5,
-               bbox_to_anchor=(0.5, -0.03))
-    fig.suptitle('Test patients without ET: slice with the most predicted ET', fontsize=7.5, color=INK)
+               bbox_to_anchor=(0.5, 0.0))
     save(fig, 'fig_false_et')
 
 
@@ -244,27 +245,29 @@ def cacf_maps(args):
         m(torch.from_numpy(img[z:z + 1]).cuda())
     m.keep_attn = False
     P = [p[0].cpu().numpy() for p in m.last_p]  # levels 2-5: [4, s, s]
-    cats = ['Background', 'Edema', 'Necrosis', 'Enhancing']
-    fig = plt.figure(figsize=(7.2, 5.9))
-    gs = fig.add_gridspec(4, 6, wspace=0.08, hspace=0.25, width_ratios=[1.35, 0.45, 1, 1, 1, 1])
+    cats = ['Bg', 'Edema', 'Necr.', 'Enh.']  # background, edema, necrotic/non-enhancing core, enhancing tumour
+    fig = plt.figure(figsize=(3.5, 3.0))  # sized for one column
+    gs = fig.add_gridspec(4, 6, wspace=0.08, hspace=0.12, width_ratios=[1.35, 0.5, 1, 1, 1, 1])
     a = fig.add_subplot(gs[0:2, 0])
     show_mri(a, img[z, 0])
     paint(a, gt[:, z])
-    a.set_title('FLAIR + GT', fontsize=7.5)
+    a.set_title('FLAIR + GT', fontsize=7)
     a = fig.add_subplot(gs[2:4, 0])
     show_mri(a, img[z, 1])
-    a.set_title('T1ce', fontsize=7.5)
+    a.set_title('T1ce', fontsize=7)
     for lvl, p in enumerate(P):
         for k in range(4):
             a = fig.add_subplot(gs[lvl, k + 2])
             im = a.imshow(p[k], cmap='Blues', vmin=0, vmax=1, interpolation='nearest')
             a.set_xticks([]), a.set_yticks([])
             if lvl == 0:
-                a.set_title(cats[k], fontsize=7.5)
+                a.set_title(cats[k], fontsize=7)
             if k == 0:
-                a.set_ylabel(f'P, level {lvl + 2}\n({p.shape[-1]}×{p.shape[-1]})', fontsize=7)
-    fig.colorbar(im, ax=fig.axes[2:], shrink=0.5, pad=0.02, label='region probability P')
-    fig.suptitle(f'Dual CACF on test case #{pid.split("_")[-1]}, slice {z}: region maps P at levels 2-5', fontsize=7.5, color=INK)
+                a.set_ylabel(f'L{lvl + 2}\n{p.shape[-1]}²', fontsize=6.5)
+    cb = fig.colorbar(im, ax=fig.axes[2:], shrink=0.6, pad=0.03)
+    cb.ax.tick_params(labelsize=6)
+    cb.set_label('P', fontsize=7)
+    print(f'cacf_maps: patient {pid}, slice {z}')
     save(fig, 'fig_cacf_maps')
 
 
@@ -354,24 +357,22 @@ def seeds(args):
     s = pd.read_csv('results/test/seeds.csv')
     s = s[~s.et_pp]
     names = [n for n in ('unet', 'dual_unet_cross', 'dual_unet_cacf') if n in set(s.model)]
-    fig, ax = plt.subplots(1, 2, figsize=(6.4, 2.5))
+    fig, ax = plt.subplots(1, 2, figsize=(3.5, 1.9))  # sized for one column; exact values in table_seeds
     width = 0.8 / len(names)
     for a, metric, ylabel in ((ax[0], 'dice', 'Test Dice'), (ax[1], 'hd95', 'Test HD95 (mm)')):
         for k, n in enumerate(names):
             v = s[s.model == n].set_index('region').loc[list(REGIONS)]
-            bars = a.bar(np.arange(3) + (k - (len(names) - 1) / 2) * width, v[f'{metric}_mean'], width * 0.92,
-                  yerr=v[f'{metric}_std'], color=MODEL_COLORS[n], ecolor=INK, capsize=2, error_kw=dict(lw=0.7), label=LABEL[n])
-            a.bar_label(bars, fmt='%.3f' if metric == 'dice' else '%.1f', fontsize=4.5, color=INK, padding=1.5)
+            a.bar(np.arange(3) + (k - (len(names) - 1) / 2) * width, v[f'{metric}_mean'], width * 0.92,
+                  yerr=v[f'{metric}_std'], color=MODEL_COLORS[n], ecolor=INK, capsize=1.5, error_kw=dict(lw=0.6), label=LABEL[n])
         a.set_xticks(range(3), list(REGIONS))
-        a.set_ylabel(ylabel)
+        a.set_ylabel(ylabel, fontsize=7)
+        a.tick_params(labelsize=6.5)
         a.grid(axis='y', color='#e6e5e0', linewidth=0.5)
         a.set_axisbelow(True)
-    ax[0].set_ylim(0, 1.05)
-    ax[1].legend(fontsize=6.5, loc='upper left')
-    ax[1].set_ylim(0, ax[1].get_ylim()[1] * 1.1)
-    fig.suptitle(f'Mean ± std over seeds {s.seeds.iloc[0].replace(" ", " and ")} (test, no ET post-processing)',
-                 fontsize=7.5, color=INK)
-    fig.tight_layout()
+    ax[0].set_ylim(0, 1)
+    ax[1].set_ylim(0, ax[1].get_ylim()[1] * 1.05)
+    fig.legend(*ax[0].get_legend_handles_labels(), loc='lower center', ncol=3, fontsize=6.5, bbox_to_anchor=(0.5, -0.06))
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
     save(fig, 'fig_seeds')
 
 

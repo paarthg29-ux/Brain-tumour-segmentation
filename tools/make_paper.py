@@ -77,7 +77,7 @@ num('sig.holm', sig.p_holm, '.3f', 'results/test/wilcoxon.csv: p_holm, cacf vs u
 for b in ('unet', 'dual_unet_cross'):
     for r in REG:
         for mt in ('dice', 'hd95'):
-            num(f'p.{b}.{r}.{mt}', wr.loc[(b, r, mt), 'p_value'], '.2f', f'results/test/wilcoxon.csv: p_value, cacf vs {b}, {r} {mt}')
+            num(f'p.{b}.{r}.{mt}', wr.loc[(b, r, mt), 'p_value'], '.2g', f'results/test/wilcoxon.csv: p_value, cacf vs {b}, {r} {mt}')
             num(f'ph.{b}.{r}.{mt}', wr.loc[(b, r, mt), 'p_holm'], '.2f', f'results/test/wilcoxon.csv: p_holm, cacf vs {b}, {r} {mt}')
 num('p.unet.TC.hd95.3', wr.loc[('unet', 'TC', 'hd95'), 'p_value'], '.3f', 'results/test/wilcoxon.csv: p_value, cacf vs unet, TC hd95')
 
