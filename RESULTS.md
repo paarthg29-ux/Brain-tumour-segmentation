@@ -242,3 +242,104 @@ All in `figures/` as 300-dpi PNG and PDF. Result figures use test results withou
 | `fig_efficiency` | Test mean Dice against batch-32 throughput; marker area proportional to parameters. |
 | `fig_failures` | The three test patients with the lowest mean Dice for Dual U-Net CACF. |
 | `fig_seeds` | Test Dice and HD95 per region, mean ± std over seeds 42 and 1, for U-Net, Dual U-Net cross and Dual U-Net CACF. |
+| `fig_bg_dominance` | Where the channel-affinity weight comes from (test, tumour slices): global cross-fusion share from background vs WT pixels, and CACF purity per category, at levels 2-5, against the pixel fraction. |
+| `fig_attn_diversity` | Dual U-Net CACF: cosine similarity between the four category attention matrices per level and direction (test, tumour slices, mean over patients and heads). |
+| `fig_et_detection` | ET presence as patient-level classification (score = predicted ET voxels): ROC curves on test and on val + test pooled. |
+
+## 13. Analysis
+
+`analysis.py` analyses the existing seed-42 checkpoints (`runs/<model>/best.pth`, fp32 inference on every brain slice of the 56 test
+patients) and the existing results CSVs. Nothing is trained, tuned or selected; the test split is read for analysis only.
+Outputs in `results/analysis/`. Ground truth is nearest-downsampled to each fusion level (96, 48, 24, 12 pixels at levels 2-5).
+
+**A. Background dominance.** The channel affinity is QK^T = Σ_n q_n k_n^T over pixels n; pixel n enters with weight
+w_n = ‖q_n‖·‖k_n‖ (per head, after the model's own LayerNorm and Q/K projections, captured with forward hooks). Tables: tumour-containing
+slices, weights summed over heads, mean over patients. `bg_dominance.csv` also has all brain slices and every head.
+
+Global cross-fusion (and, for reference, the same unweighted w inside the CACF model):
+
+| Model | Level | Direction | Share from background (outside brain) | Share from WT | WT pixel fraction |
+|---|---|---|---|---|---|
+| Dual U-Net, cross | L2 | FLAIR ← T1ce | 0.924 (0.224) | 0.076 | 0.038 |
+| Dual U-Net, cross | L2 | T1ce ← FLAIR | 0.911 (0.278) | 0.089 | 0.038 |
+| Dual U-Net, cross | L3 | FLAIR ← T1ce | 0.935 (0.235) | 0.065 | 0.038 |
+| Dual U-Net, cross | L3 | T1ce ← FLAIR | 0.938 (0.281) | 0.062 | 0.038 |
+| Dual U-Net, cross | L4 | FLAIR ← T1ce | 0.950 (0.393) | 0.050 | 0.038 |
+| Dual U-Net, cross | L4 | T1ce ← FLAIR | 0.957 (0.416) | 0.043 | 0.038 |
+| Dual U-Net, cross | L5 | FLAIR ← T1ce | 0.962 (0.550) | 0.038 | 0.038 |
+| Dual U-Net, cross | L5 | T1ce ← FLAIR | 0.954 (0.528) | 0.046 | 0.038 |
+| Dual U-Net, CACF | L2 | FLAIR ← T1ce | 0.948 (0.459) | 0.052 | 0.038 |
+| Dual U-Net, CACF | L2 | T1ce ← FLAIR | 0.937 (0.509) | 0.063 | 0.038 |
+| Dual U-Net, CACF | L3 | FLAIR ← T1ce | 0.947 (0.407) | 0.053 | 0.038 |
+| Dual U-Net, CACF | L3 | T1ce ← FLAIR | 0.945 (0.455) | 0.055 | 0.038 |
+| Dual U-Net, CACF | L4 | FLAIR ← T1ce | 0.960 (0.518) | 0.040 | 0.038 |
+| Dual U-Net, CACF | L4 | T1ce ← FLAIR | 0.951 (0.469) | 0.049 | 0.038 |
+| Dual U-Net, CACF | L5 | FLAIR ← T1ce | 0.954 (0.559) | 0.046 | 0.038 |
+| Dual U-Net, CACF | L5 | T1ce ← FLAIR | 0.959 (0.552) | 0.041 | 0.038 |
+
+CACF: category k weights pixel n by w_n · P_k(n)²; purity = share of that weight from pixels whose GT class is k (background includes
+pixels outside the brain), mean over the patients that have class k at that level. Cells: FLAIR ← T1ce / T1ce ← FLAIR (pixel fraction of the class).
+
+| Level | Background purity (pixel fraction) | Edema purity (pixel fraction) | Necrosis purity (pixel fraction) | ET purity (pixel fraction) |
+|---|---|---|---|---|
+| L2 | 0.992 / 0.993 (0.962) | 0.688 / 0.702 (0.022) | 0.484 / 0.492 (0.008) | 0.751 / 0.763 (0.007) |
+| L3 | 0.995 / 0.995 (0.962) | 0.757 / 0.760 (0.022) | 0.580 / 0.593 (0.008) | 0.742 / 0.743 (0.007) |
+| L4 | 0.996 / 0.995 (0.962) | 0.780 / 0.779 (0.022) | 0.611 / 0.608 (0.009) | 0.687 / 0.688 (0.007) |
+| L5 | 0.995 / 0.996 (0.962) | 0.731 / 0.728 (0.023) | 0.543 / 0.538 (0.009) | 0.575 / 0.575 (0.007) |
+
+**B. Are the four category attentions different?** Dual U-Net CACF, tumour slices, mean over patients and heads (`attn_diversity.csv`:
+per patient and head; `attn_diversity_summary.csv`). A_cross is the global-cross model's attention on the same slice, level, direction
+and head. Entropy: mean row entropy in nats; the maximum, log(C/h), is that of uniform rows.
+
+| Level | Direction | Mean pairwise cos(A_i, A_j) | Mean pairwise Frobenius | Mean cos(A_k, A_cross) | Entropy A_bg / A_ed / A_nec / A_ET | Entropy A_cross | Max entropy |
+|---|---|---|---|---|---|---|---|
+| L2 | FLAIR ← T1ce | 0.860 | 0.582 | 0.829 | 4.074 / 3.982 / 4.055 / 4.015 | 4.075 | 4.159 |
+| L2 | T1ce ← FLAIR | 0.816 | 0.682 | 0.832 | 4.038 / 3.957 / 4.056 / 3.963 | 4.106 | 4.159 |
+| L3 | FLAIR ← T1ce | 0.862 | 0.572 | 0.848 | 4.117 / 4.022 / 4.034 / 4.000 | 4.092 | 4.159 |
+| L3 | T1ce ← FLAIR | 0.851 | 0.600 | 0.860 | 4.101 / 4.028 / 3.996 / 4.012 | 4.114 | 4.159 |
+| L4 | FLAIR ← T1ce | 0.852 | 0.605 | 0.851 | 4.108 / 4.018 / 3.969 / 3.984 | 4.115 | 4.159 |
+| L4 | T1ce ← FLAIR | 0.859 | 0.584 | 0.858 | 4.117 / 4.030 / 3.995 / 3.984 | 4.112 | 4.159 |
+| L5 | FLAIR ← T1ce | 0.858 | 0.594 | 0.853 | 4.137 / 3.982 / 3.943 / 3.975 | 4.121 | 4.159 |
+| L5 | T1ce ← FLAIR | 0.855 | 0.601 | 0.856 | 4.131 / 3.977 / 3.955 / 3.960 | 4.129 | 4.159 |
+
+**C. Region-head accuracy.** Dual U-Net CACF, Dice of argmax P against the 4-class GT at each level, all brain slices.
+Cells: mean ± std over 56 patients (pooled Dice over all test pixels). A class absent from both GT and prediction counts as Dice 1.
+
+| Level (size) | Background | Edema | Necrosis | ET |
+|---|---|---|---|---|
+| L2 (96) | 0.997 ± 0.002 (0.997) | 0.642 ± 0.221 (0.724) | 0.404 ± 0.255 (0.453) | 0.640 ± 0.283 (0.777) |
+| L3 (48) | 0.998 ± 0.002 (0.998) | 0.690 ± 0.205 (0.764) | 0.510 ± 0.272 (0.573) | 0.653 ± 0.286 (0.799) |
+| L4 (24) | 0.998 ± 0.001 (0.998) | 0.710 ± 0.196 (0.783) | 0.500 ± 0.305 (0.628) | 0.638 ± 0.274 (0.765) |
+| L5 (12) | 0.998 ± 0.002 (0.998) | 0.669 ± 0.208 (0.751) | 0.452 ± 0.326 (0.571) | 0.602 ± 0.284 (0.680) |
+
+**D. ET detection as patient-level classification.** From `results/test/per_patient.csv` and `results/val/per_patient.csv` (no post-processing,
+no re-inference). Label: GT ET voxels > 0; score: predicted ET voxels. Test: 52 patients with ET, 4 without.
+Pooled val + test: 99 with ET, 12 without; **the validation split was used for model selection**, so the pooled
+numbers are not independent of it.
+
+| Model | Test AUROC | Test sens / spec at > 0 voxels | Pooled AUROC | Pooled sens / spec at > 0 voxels |
+|---|---|---|---|---|
+| U-Net | 0.986 | 1.000 / 0.250 | 0.953 | 0.990 / 0.167 |
+| Attention U-Net | 0.981 | 1.000 / 0.500 | 0.952 | 1.000 / 0.333 |
+| U-Net (wide) | 0.990 | 1.000 / 0.750 | 0.904 | 0.990 / 0.417 |
+| Dual U-Net, concat | 0.976 | 1.000 / 0.500 | 0.928 | 1.000 / 0.250 |
+| Dual U-Net, cross | 0.957 | 1.000 / 0.250 | 0.909 | 1.000 / 0.083 |
+| Dual U-Net, CACF | 0.986 | 1.000 / 0.750 | 0.946 | 1.000 / 0.333 |
+| UX-Net, concat | 0.971 | 1.000 / 0.250 | 0.891 | 1.000 / 0.083 |
+| UX-Net, cross | 0.971 | 1.000 / 0.250 | 0.908 | 1.000 / 0.083 |
+| UX-Net, cross + region aux loss | 0.971 | 1.000 / 0.250 | 0.895 | 1.000 / 0.167 |
+| UX-Net, CACF | 0.986 | 1.000 / 0.750 | 0.923 | 1.000 / 0.417 |
+
+**E. Tumour grade** (from `name_mapping.csv`). Test: 39 HGG and 17 LGG patients.
+**All 27 ET-absent patients in the dataset are LGG** (0 HGG): train 15 of
+48 LGG, val 8 of 11, test 4 of
+17. Every false ET therefore occurs in an LGG patient. HD95 is in mm.
+
+| Model | WT Dice HGG / LGG | TC Dice HGG / LGG | ET Dice HGG / LGG | WT HD95 HGG / LGG | TC HD95 HGG / LGG | ET HD95 HGG / LGG | False ET (of 4 ET-absent LGG) |
+|---|---|---|---|---|---|---|---|
+| U-Net | 0.900 / 0.868 | 0.899 / 0.689 | 0.846 / 0.541 | 10.02 / 17.15 | 7.59 / 14.47 | 4.52 / 80.85 | 3 |
+| Attention U-Net | 0.901 / 0.882 | 0.899 / 0.737 | 0.845 / 0.586 | 12.86 / 19.01 | 7.83 / 11.20 | 4.65 / 53.06 | 2 |
+| U-Net (wide) | 0.900 / 0.864 | 0.900 / 0.701 | 0.846 / 0.664 | 15.24 / 26.40 | 6.72 / 13.34 | 4.49 / 33.01 | 1 |
+| Dual U-Net, concat | 0.901 / 0.883 | 0.895 / 0.727 | 0.842 / 0.598 | 10.00 / 14.52 | 4.79 / 13.25 | 3.17 / 55.60 | 2 |
+| Dual U-Net, cross | 0.901 / 0.880 | 0.897 / 0.700 | 0.845 / 0.527 | 8.50 / 17.67 | 5.46 / 12.35 | 3.58 / 76.23 | 3 |
+| Dual U-Net, CACF | 0.898 / 0.872 | 0.901 / 0.737 | 0.840 / 0.659 | 9.25 / 21.30 | 4.99 / 13.86 | 3.77 / 29.96 | 1 |

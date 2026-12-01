@@ -1,5 +1,6 @@
 """python tools/make_results_md.py: write RESULTS.md from the CSVs in results/ (run from the project root). No number is typed by hand."""
 import glob, json, os
+import numpy as np
 import pandas as pd
 
 R = 'results/test/'
@@ -38,6 +39,88 @@ def et_stats(d, m):
     absent = e[e.gt_voxels == 0]
     return dict(all=e.dice.mean(), present=e.dice[e.gt_voxels > 0].mean(), n_present=int((e.gt_voxels > 0).sum()), n_absent=len(absent),
                 fp=int((absent.pred_voxels > 0).sum()), fp50=int((absent.pred_voxels >= 50).sum()), hd=e.hd95.mean())
+
+
+def analysis_md():  # section 13 from results/analysis/ (written by analysis.py)
+    A, f, cats = 'results/analysis/', lambda v: f'{v:.3f}', ['bg', 'edema', 'necrosis', 'et']
+    bg, dv, rh = pd.read_csv(A + 'bg_dominance.csv'), pd.read_csv(A + 'attn_diversity_summary.csv'), pd.read_csv(A + 'region_head.csv')
+    et, gr, ab = pd.read_csv(A + 'et_detection.csv'), pd.read_csv(A + 'by_grade.csv'), pd.read_csv(A + 'et_absent_by_grade.csv')
+    bg = bg[(bg['head'].astype(str) == 'all') & (bg.slices == 'tumour')]
+    arrow = lambda d: d.replace('<-', ' ← ')
+    t_glob = table(['Model', 'Level', 'Direction', 'Share from background (outside brain)', 'Share from WT', 'WT pixel fraction'],
+                   [[NAME[r.model], f'L{r.level}', arrow(r.direction), f'{f(r.share_bg)} ({f(r.share_outside)})', f(r.share_wt),
+                     f(r.pixfrac_wt)] for r in bg[bg.category == 'all'].itertuples()])
+    pu = bg[bg.weighting == 'w*P_k^2'].set_index(['level', 'category', 'direction'])
+    dirs = list(pu.index.get_level_values(2).unique())
+    t_pur = table(['Level'] + [f'{c} purity (pixel fraction)' for c in ('Background', 'Edema', 'Necrosis', 'ET')],
+                  [[f'L{l}'] + [' / '.join(f(pu.loc[(l, c, d), 'purity']) for d in dirs) + f' ({f(pu.loc[(l, c, dirs[0]), "pixfrac_cat"])})'
+                                for c in cats] for l in (2, 3, 4, 5)])
+    t_div = table(['Level', 'Direction', 'Mean pairwise cos(A_i, A_j)', 'Mean pairwise Frobenius', 'Mean cos(A_k, A_cross)',
+                   'Entropy A_bg / A_ed / A_nec / A_ET', 'Entropy A_cross', 'Max entropy'],
+                  [[f'L{r.level}', arrow(r.direction), f(r.pair_cos_mean), f(r.pair_frob_mean),
+                    f(np.mean([getattr(r, f'cos_vs_cross_{c}') for c in cats])), ' / '.join(f(getattr(r, f'entropy_{c}')) for c in cats),
+                    f(r.entropy_cross), f(r.entropy_max)] for r in dv[dv.slices == 'tumour'].itertuples()])
+    t_rh = table(['Level (size)', 'Background', 'Edema', 'Necrosis', 'ET'],
+                 [[f'L{l} ({g["size"].iloc[0]})'] + [f'{r.dice_mean:.3f} ± {r.dice_std:.3f} ({r.dice_pooled:.3f})' for r in g.itertuples()]
+                  for l, g in rh.groupby('level')])
+    sets = list(et.set.unique())  # test, then val + test pooled
+    e = et.set_index(['model', 'set'])
+    t_et = table(['Model', 'Test AUROC', 'Test sens / spec at > 0 voxels', 'Pooled AUROC', 'Pooled sens / spec at > 0 voxels'],
+                 [[NAME[m]] + sum([[f(e.loc[(m, s), 'auroc']), f"{f(e.loc[(m, s), 'sens_gt0'])} / {f(e.loc[(m, s), 'spec_gt0'])}"]
+                                   for s in sets], []) for m in NAME])
+    n = {s: et[et.set == s].iloc[0] for s in sets}
+    g = gr.set_index(['model', 'grade'])
+    t_gr = table(['Model'] + [f'{r} Dice HGG / LGG' for r in REG] + [f'{r} HD95 HGG / LGG' for r in REG]
+                 + [f"False ET (of {int(g.loc[('unet', 'LGG'), 'n_et_absent'])} ET-absent LGG)"],
+                 [[NAME[m]] + [f"{g.loc[(m, 'HGG'), f'{r}_dice']:.3f} / {g.loc[(m, 'LGG'), f'{r}_dice']:.3f}" for r in REG]
+                  + [f"{g.loc[(m, 'HGG'), f'{r}_hd95']:.2f} / {g.loc[(m, 'LGG'), f'{r}_hd95']:.2f}" for r in REG]
+                  + [int(g.loc[(m, 'LGG'), 'false_et'])] for m in MAIN])
+    a = ab.set_index('split')
+    return f"""
+## 13. Analysis
+
+`analysis.py` analyses the existing seed-42 checkpoints (`runs/<model>/best.pth`, fp32 inference on every brain slice of the {n_test} test
+patients) and the existing results CSVs. Nothing is trained, tuned or selected; the test split is read for analysis only.
+Outputs in `results/analysis/`. Ground truth is nearest-downsampled to each fusion level (96, 48, 24, 12 pixels at levels 2-5).
+
+**A. Background dominance.** The channel affinity is QK^T = Σ_n q_n k_n^T over pixels n; pixel n enters with weight
+w_n = ‖q_n‖·‖k_n‖ (per head, after the model's own LayerNorm and Q/K projections, captured with forward hooks). Tables: tumour-containing
+slices, weights summed over heads, mean over patients. `bg_dominance.csv` also has all brain slices and every head.
+
+Global cross-fusion (and, for reference, the same unweighted w inside the CACF model):
+
+{t_glob}
+
+CACF: category k weights pixel n by w_n · P_k(n)²; purity = share of that weight from pixels whose GT class is k (background includes
+pixels outside the brain), mean over the patients that have class k at that level. Cells: FLAIR ← T1ce / T1ce ← FLAIR (pixel fraction of the class).
+
+{t_pur}
+
+**B. Are the four category attentions different?** Dual U-Net CACF, tumour slices, mean over patients and heads (`attn_diversity.csv`:
+per patient and head; `attn_diversity_summary.csv`). A_cross is the global-cross model's attention on the same slice, level, direction
+and head. Entropy: mean row entropy in nats; the maximum, log(C/h), is that of uniform rows.
+
+{t_div}
+
+**C. Region-head accuracy.** Dual U-Net CACF, Dice of argmax P against the 4-class GT at each level, all brain slices.
+Cells: mean ± std over {n_test} patients (pooled Dice over all test pixels). A class absent from both GT and prediction counts as Dice 1.
+
+{t_rh}
+
+**D. ET detection as patient-level classification.** From `results/test/per_patient.csv` and `results/val/per_patient.csv` (no post-processing,
+no re-inference). Label: GT ET voxels > 0; score: predicted ET voxels. Test: {n[sets[0]].n_pos} patients with ET, {n[sets[0]].n_neg} without.
+Pooled val + test: {n[sets[1]].n_pos} with ET, {n[sets[1]].n_neg} without; **the validation split was used for model selection**, so the pooled
+numbers are not independent of it.
+
+{t_et}
+
+**E. Tumour grade** (from `name_mapping.csv`). Test: {int(g.loc[('unet', 'HGG'), 'n_patients'])} HGG and {int(g.loc[('unet', 'LGG'), 'n_patients'])} LGG patients.
+**All {int(a.loc['all', ['HGG', 'LGG']].sum())} ET-absent patients in the dataset are LGG** ({int(a.loc['all', 'HGG'])} HGG): train {int(a.loc['train', 'LGG'])} of
+{int(a.loc['train', 'patients_LGG'])} LGG, val {int(a.loc['val', 'LGG'])} of {int(a.loc['val', 'patients_LGG'])}, test {int(a.loc['test', 'LGG'])} of
+{int(a.loc['test', 'patients_LGG'])}. Every false ET therefore occurs in an LGG patient. HD95 is in mm.
+
+{t_gr}
+"""
 
 
 E, EP = {m: et_stats(raw, m) for m in NAME}, {m: et_stats(post, m) for m in NAME}
@@ -253,7 +336,10 @@ All in `figures/` as 300-dpi PNG and PDF. Result figures use test results withou
 | `fig_efficiency` | Test mean Dice against batch-32 throughput; marker area proportional to parameters. |
 | `fig_failures` | The three test patients with the lowest mean Dice for Dual U-Net CACF. |
 | `fig_seeds` | Test Dice and HD95 per region, mean ± std over seeds 42 and 1, for U-Net, Dual U-Net cross and Dual U-Net CACF. |
-"""
+| `fig_bg_dominance` | Where the channel-affinity weight comes from (test, tumour slices): global cross-fusion share from background vs WT pixels, and CACF purity per category, at levels 2-5, against the pixel fraction. |
+| `fig_attn_diversity` | Dual U-Net CACF: cosine similarity between the four category attention matrices per level and direction (test, tumour slices, mean over patients and heads). |
+| `fig_et_detection` | ET presence as patient-level classification (score = predicted ET voxels): ROC curves on test and on val + test pooled. |
+""" + analysis_md()
 open('RESULTS.md', 'w', encoding='utf-8', newline='\n').write(md)
 print(md[md.index('## 3.'):md.index('## 8.')])
 print(md[md.index('## 9.'):md.index('## 11.')])
