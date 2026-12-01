@@ -88,15 +88,21 @@ class ResBlock(nn.Module):  # two Conv3x3-InstanceNorm(-LeakyReLU), 1x1 conv sho
 
 
 class CrossAttention(nn.Module):  # channel-wise cross-attention A <- B: Q from A, K and V from B; attn is [C/h x C/h]
-    def __init__(self, c, heads, cats=1):  # cats=1: plain cross; cats=4: category-aware (CACF)
-        super().__init__()
-        self.heads, self.norm_a, self.norm_b = heads, LN2d(c), LN2d(c)
-        self.q = nn.Sequential(nn.Conv2d(c, c, 1), nn.Conv2d(c, c, 3, padding=1, groups=c))
-        self.kv = nn.Sequential(nn.Conv2d(c, 2 * c, 1), nn.Conv2d(2 * c, 2 * c, 3, padding=1, groups=2 * c))
-        self.temperature = nn.Parameter(torch.ones(heads, 1, cats, 1))  # per head, per category
+    def __init__(self, c, heads, cats=1, attn=True):  # cats=1: plain cross; cats=4: category-aware (CACF)
+        super().__init__()                            # attn=False ('noattn'): attention = identity, out = Proj(V) + A
+        self.heads, self.norm_b = heads, LN2d(c)
+        if attn:  # (construction order kept as before, so the seeded init of the attention models is unchanged)
+            self.norm_a = LN2d(c)
+            self.q = nn.Sequential(nn.Conv2d(c, c, 1), nn.Conv2d(c, c, 3, padding=1, groups=c))
+            self.kv = nn.Sequential(nn.Conv2d(c, 2 * c, 1), nn.Conv2d(2 * c, 2 * c, 3, padding=1, groups=2 * c))
+            self.temperature = nn.Parameter(torch.ones(heads, 1, cats, 1))  # per head, per category
+        else:  # no Q, K, temperature (nor the LN on A, which only fed Q): V = DWConv3x3(Conv1x1(LN(B)))
+            self.q, self.v = None, nn.Sequential(nn.Conv2d(c, c, 1), nn.Conv2d(c, c, 3, padding=1, groups=c))
         self.proj = nn.Conv2d(c, c, 1)
 
     def forward(self, a, b, p=None):  # p: [B, K, H, W] category probabilities; None = one category covering everything
+        if self.q is None:  # 'noattn'
+            return self.proj(self.v(self.norm_b(b))) + a, None
         B, C, H, W = a.shape
         h, c, N = self.heads, C // self.heads, H * W
         q, (k, v) = self.q(self.norm_a(a)), self.kv(self.norm_b(b)).chunk(2, 1)
@@ -115,10 +121,11 @@ class CrossAttention(nn.Module):  # channel-wise cross-attention A <- B: Q from 
 
 
 class CrossFusion(nn.Module):  # FLAIR <- T1ce and T1ce <- FLAIR, concat, 1x1 conv; 'cross_ds'/'cacf' add a region head
-    def __init__(self, c, heads, mode='cross'):
+    def __init__(self, c, heads, mode='cross'):  # mode: cross | cross_ds | cacf | noattn (attention replaced by the identity)
         super().__init__()
-        cats = 4 if mode == 'cacf' else 1
-        self.f_from_t, self.t_from_f, self.out = CrossAttention(c, heads, cats), CrossAttention(c, heads, cats), nn.Conv2d(2 * c, c, 1)
+        cats, attn = 4 if mode == 'cacf' else 1, mode != 'noattn'
+        self.f_from_t, self.t_from_f = CrossAttention(c, heads, cats, attn), CrossAttention(c, heads, cats, attn)
+        self.out = nn.Conv2d(2 * c, c, 1)
         self.region = nn.Conv2d(2 * c, 4, 1) if mode in ('cross_ds', 'cacf') else None  # bg / edema / necrotic / enhancing
         self.mode = mode
 
@@ -126,7 +133,7 @@ class CrossFusion(nn.Module):  # FLAIR <- T1ce and T1ce <- FLAIR, concat, 1x1 co
         r = self.region(torch.cat([f, t], 1)) if self.region is not None else None
         p = r.softmax(1) if self.mode == 'cacf' else None  # 'cross_ds': region head trained by the aux loss only
         (a, attn_a), (b, attn_b) = self.f_from_t(f, t, p), self.t_from_f(t, f, p)
-        return self.out(torch.cat([a, b], 1)), r, [attn_a, attn_b]
+        return self.out(torch.cat([a, b], 1)), r, [x for x in (attn_a, attn_b) if x is not None]
 
 
 class ConcatFusion(nn.Module):  # parameter-matched to CrossFusion, no attention: 1x1 conv + residual pointwise MLP
@@ -188,7 +195,7 @@ MODELS = {'unet': lambda: UNet(), 'attn_unet': lambda: UNet(attention=True),
           'uxnet_concat': lambda: DualUXNet('concat'), 'uxnet_cross': lambda: DualUXNet('cross'),
           'uxnet_cross_ds': lambda: DualUXNet('cross_ds'), 'uxnet_cacf': lambda: DualUXNet('cacf'),
           'dual_unet_concat': lambda: DualUNet('concat'), 'dual_unet_cross': lambda: DualUNet('cross'),
-          'dual_unet_cacf': lambda: DualUNet('cacf'),
+          'dual_unet_cacf': lambda: DualUNet('cacf'), 'dual_unet_noattn': lambda: DualUNet('noattn'),
           'unet_wide': lambda: UNet(feats=(46, 92, 184, 368))}  # capacity control: base width 46 -> params ~ dual_unet_cacf
 
 
@@ -216,7 +223,7 @@ if __name__ == '__main__':
         del m, out, y
     x = torch.randn(2, 2, 192, 192, device='cuda')
     for fam, ref, s0 in (('uxnet', 'uxnet_cacf', 96), ('dual_unet', 'dual_unet_cacf', 192)):  # s0: first fused resolution
-        names = [n for n in MODELS if n.startswith(fam)]
+        names = [n for n in MODELS if n.startswith(fam) and not n.endswith('noattn')]  # noattn: no Q/K by design, not param-matched
         for n in names:
             print(f'param match: {n:17}{params[n]:.4f}M  vs {ref} {100 * (params[n] - params[ref]) / params[ref]:+.2f}%')
         spread = max(params[n] for n in names) / min(params[n] for n in names) - 1
@@ -233,7 +240,7 @@ if __name__ == '__main__':
             if isinstance(out, tuple):
                 assert [tuple(r.shape) for r in out[1]] == sizes, f'{n}: region logit shapes'
                 print(f'{n}: training output = (logits, {len(out[1])} region logits {[s[2] for s in sizes]})')
-            if n.endswith('concat'):
+            if n.endswith(('concat', 'noattn')):
                 continue
             m.eval()
             with torch.no_grad():
@@ -250,7 +257,13 @@ if __name__ == '__main__':
                 assert [tuple(p.shape) for p in m.last_p] == sizes and all(torch.allclose(p.sum(1), torch.ones(())) for p in m.last_p)
                 print(f'{n}: P stored for {len(sizes)} stages {[s[2] for s in sizes]}, sums to 1 over the 4 categories')
         del ms
-    for n in [n for n in MODELS if n.startswith('dual_unet')]:
+    na, xa = get_model('dual_unet_noattn').cuda(), get_model('dual_unet_cross').cuda()
+    na.eval()(x)
+    assert na.last_attn == [] and {k for k in na.state_dict() if not k.startswith('fuse.')} == {k for k in xa.state_dict() if not k.startswith('fuse.')}
+    print(f"dual_unet_noattn {params['dual_unet_noattn']:.4f}M vs dual_unet_cross {params['dual_unet_cross']:.4f}M: "
+          f"{100 * (params['dual_unet_noattn'] - params['dual_unet_cross']) / params['dual_unet_cross']:+.2f}% (no Q, K, temperature, LN on A); "
+          f"identical parameters outside fuse.*, no attention maps")
+    for n in [n for n in MODELS if n.startswith('dual_unet') and not n.endswith('noattn')]:
         rel = (params['unet_wide'] - params[n]) / params[n]
         assert abs(rel) < 0.05, f'unet_wide vs {n}: {100 * rel:+.2f}% (>= 5%)'
         print(f'capacity control: unet_wide {params["unet_wide"]:.4f}M vs {n} {params[n]:.4f}M: {100 * rel:+.2f}% (< 5%)')

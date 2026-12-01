@@ -1,7 +1,9 @@
 """Train one model; validates every epoch with per-patient 3D Dice on all val patients.
 
-python train.py --model uxnet_cross [--epochs 50 --bs 16 --lr 3e-4 --workers 3] [--smoke]
+python train.py --model uxnet_cross [--epochs 50 --bs 16 --lr 3e-4 --workers 3] [--smoke] [--fold k]
 Resumes automatically from runs/<model>/last.pth.
+--fold k (0-4): 5-fold CV (cv_folds.json). Trains on the other 4 folds for the fixed number of epochs with NO validation and NO
+epoch selection; saves last.pth (the model that is evaluated) to runs/cv/<model>_f<k>/. A finished run is skipped.
 """
 import argparse, json, math, os, time
 import torch
@@ -67,15 +69,22 @@ if __name__ == '__main__':
     ap.add_argument('--workers', type=int, default=3)  # each Windows worker commits ~2 GB host RAM
     ap.add_argument('--seed', type=int, default=42, help='init / shuffling / augmentation; != 42 -> runs/<model>_s<seed>/')
     ap.add_argument('--smoke', action='store_true', help='5 train / 2 val patients, 1 epoch, runs/smoke_<model>/')
+    ap.add_argument('--fold', type=int, choices=range(5), help='CV: train on the other 4 folds of cv_folds.json, no validation')
     args = ap.parse_args()
     torch.manual_seed(args.seed)  # the 20% empty-slice subset stays fixed (seed 42, data convention)
     torch.backends.cudnn.benchmark = True
 
     split = json.load(open('split.json'))
     train_ids, val_ids = split['train'], split['val']
+    cv = args.fold is not None
+    if cv:
+        folds = json.load(open('cv_folds.json'))
+        train_ids, val_ids = [p for k, f in enumerate(folds) if k != args.fold for p in f], []
+    full_ids = train_ids
     if args.smoke:
         train_ids, val_ids, args.epochs = train_ids[:5], val_ids[:2], 1
-    out = f"runs/{'smoke_' if args.smoke else ''}{args.model}{'' if args.seed == 42 else f'_s{args.seed}'}"
+    out = (f"runs/{'smoke_' if args.smoke else ''}{'cv/' if cv else ''}{args.model}{f'_f{args.fold}' if cv else ''}"
+           f"{'' if args.seed == 42 else f'_s{args.seed}'}")
     os.makedirs(out, exist_ok=True)
 
     dl = DataLoader(TrainSlices(train_ids), args.bs, shuffle=True, num_workers=args.workers, pin_memory=True,
@@ -92,15 +101,26 @@ if __name__ == '__main__':
         opt.load_state_dict(ck['opt'])
         sched.load_state_dict(ck['sched'])
         start, best = ck['epoch'], ck['best']
-        print(f'resumed from {out}/last.pth at epoch {start}, best val mean Dice {best:.4f}')
+        print(f'resumed from {out}/last.pth at epoch {start}' + ('' if cv else f', best val mean Dice {best:.4f}'))
+        if start >= args.epochs:
+            print(f'{out}: finished ({start} epochs), skipping')
     if not os.path.exists(f'{out}/log.csv') or args.smoke:
-        open(f'{out}/log.csv', 'w').write('epoch,train_loss,train_aux,val_dice_wt,val_dice_tc,val_dice_et,val_dice_mean,lr,epoch_seconds\n')
+        open(f'{out}/log.csv', 'w').write('epoch,train_loss,train_aux,lr,epoch_seconds\n' if cv else
+                                          'epoch,train_loss,train_aux,val_dice_wt,val_dice_tc,val_dice_et,val_dice_mean,lr,epoch_seconds\n')
 
     for epoch in range(start, args.epochs):
         t0 = time.time()
         torch.cuda.reset_peak_memory_stats()
         loss, aux, rate = train_epoch(model, dl, opt, sched)
         t_train = time.time() - t0
+        if cv:  # no validation, no selection: last.pth after the final epoch is the CV model
+            torch.save({'model': model.state_dict(), 'opt': opt.state_dict(), 'sched': sched.state_dict(),
+                        'epoch': epoch + 1, 'best': best}, f'{out}/last.pth')
+            lr = opt.param_groups[0]['lr']
+            open(f'{out}/log.csv', 'a').write(f'{epoch + 1},{loss:.6f},{aux:.6f},{lr:.6e},{t_train:.1f}\n')
+            print(f'epoch {epoch + 1}/{args.epochs}  loss {loss:.4f} aux {aux:.4f}  lr {lr:.2e}  {t_train:.0f}s  '
+                  f'peak {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB', flush=True)
+            continue
         if args.smoke:  # warm-up so the val timing excludes cuDNN autotuning for the val shapes
             validate(model, val_ids[:1])
         t1 = time.time()
@@ -117,7 +137,12 @@ if __name__ == '__main__':
               f'mean {mean:.4f}{" *" if best == mean else ""}  lr {lr:.2e}  {sec:.0f}s (train {t_train:.0f}, val {t_val:.0f})  '
               f'peak {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB', flush=True)
 
-    if args.smoke:
+    if args.smoke and cv:
+        steps = len(TrainSlices(full_ids)) // args.bs
+        print(f'SMOKE CV {args.model} fold {args.fold}: main loss {loss:.4f} finite {math.isfinite(loss)}, aux {aux:.4f} '
+              f'finite {math.isfinite(aux)} | {rate:.2f} steps/s x {steps} steps ({len(full_ids)} train patients) -> '
+              f'{steps / rate:.0f} s/epoch, no validation | peak {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB')
+    elif args.smoke:
         steps = len(TrainSlices()) // args.bs
         print(f'SMOKE {args.model}: main loss {loss:.4f} finite {math.isfinite(loss)}, aux {aux:.4f} finite {math.isfinite(aux)} | {rate:.2f} steps/s x {steps} steps -> '
               f'train {steps / rate:.0f} s/epoch | val {t_val / len(val_ids):.2f} s/patient x {len(split["val"])} -> '
