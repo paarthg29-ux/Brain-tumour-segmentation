@@ -1,0 +1,411 @@
+% =====================================================================
+%  Category-Aware Cross-Fusion -- MICCAI-format (Springer LNCS) draft
+%  Compile: pdflatex main -> bibtex main -> pdflatex main -> pdflatex main
+%  MiKTeX installs llncs.cls / splncs04.bst automatically on first run.
+%
+%  \TBD{...} (red) = number still to be replaced by the FINAL 3-fold
+%  cross-validation results (results/cv/*.csv after fold 2 finishes).
+%  The values inside \TBD are INTERIM (folds 0-1, n = 148) and must not
+%  be submitted as they are.
+%  \TODO{...} (orange) = text decision for the authors.
+% =====================================================================
+\documentclass[runningheads]{llncs}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{bm}
+\newcommand{\TBD}[1]{\textcolor{red}{#1}}
+\newcommand{\TODO}[1]{\textcolor{orange}{[TODO: #1]}}
+\newcommand{\cacf}{CACF}
+\renewcommand{\vec}[1]{\bm{#1}}
+
+\begin{document}
+
+\title{Is Cross-Modal Attention Looking at the Tumour?\\
+Background Dominance and Category-Aware Cross-Fusion\\
+for Multi-Modal Brain Tumour Segmentation}
+\titlerunning{Background Dominance in Cross-Modal Attention}
+
+% For double-blind review, replace the block below with \author{Anonymous}
+\author{Ishaanvi Singh \and Paarth Gupta \and Abhiram NVS \and Sathyaa T.S.
+\TODO{confirm author order; add faculty guide}}
+\authorrunning{I. Singh et al.}
+\institute{School of Artificial Intelligence, Amrita Vishwa Vidyapeetham,
+Faridabad, India\\ \email{\TODO{corresponding email}}}
+
+\maketitle
+
+% ---------------------------------------------------------------------
+\begin{abstract}
+Cross-modal attention is widely used to fuse MRI sequences for brain tumour
+segmentation, but it is rarely asked \emph{which pixels} the attention is
+estimated from. We measure this for channel-wise cross-attention between
+FLAIR and contrast-enhanced T1 (T1ce) encoders on BraTS~2020 and find that
+91--96\% of the cross-modal affinity weight is contributed by non-tumour
+pixels, 22--55\% by pixels outside the brain. We propose
+Category-Aware Cross-Fusion (\cacf), which estimates one affinity per tumour
+category (background, edema, necrosis, enhancing tumour) from learned soft
+region maps. Two algebraic identities make \cacf{} cost $+0.049\%$
+parameters over global cross-fusion. \cacf{} raises the share of tumour
+statistics in each category to 48--78\%, from 0.7--2.3\% pixel share. On a
+fixed patient-level split, \cacf{} matched a strong U-Net and improved
+enhancing-tumour (ET) Dice over global cross-fusion in two seeds
+(0.786 vs.\ 0.751). However, in stratified cross-validation over
+\TBD{222} patients with capacity-matched and attention-free controls, all
+fusion variants and plain U-Nets are statistically indistinguishable
+(Holm-corrected), and the fixed-split ET gain does not replicate. Every
+ET-absent case in BraTS~2020 is a low-grade glioma, where all models
+over-call enhancement. Purer attention statistics, alone, do not improve
+segmentation; we argue that reporting stratified, multi-fold results with
+attention-free controls is necessary before attributing gains to
+cross-modal attention.
+\keywords{Brain tumour segmentation \and Multi-modal fusion \and
+Cross-attention \and BraTS \and Negative results}
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+Gliomas are segmented into three nested regions---whole tumour (WT), tumour
+core (TC) and enhancing tumour (ET)---from multi-parametric MRI
+\cite{menze2015,bakas2017,bakas2018}. The sequences are complementary:
+FLAIR delineates peritumoural edema, while T1ce shows the contrast-enhancing
+rim that defines ET. How to fuse them is therefore a central design choice.
+Recent work replaces input-level stacking with dual encoders exchanging
+information through cross-attention \cite{tang2025,ding2021}, often in the
+channel-wise (``transposed'') form that keeps cost linear in image size
+\cite{zamir2022}.
+
+Channel cross-attention builds a $C\times C$ affinity by summing products of
+query and key features over \emph{all} pixels. In brain MRI the tumour is a
+small minority of pixels (WT 3.35\%, ET 0.66\% of our training pixels), so
+the affinity that decides how FLAIR and T1ce are combined may be estimated
+largely from healthy tissue and air. This has, to our knowledge, not been
+quantified.
+
+\paragraph{Contributions.}
+\begin{enumerate}
+\item \textbf{Measurement.} We decompose the channel affinity into
+per-pixel contributions and show that 91--96\% of it comes from non-tumour
+pixels in a trained dual-encoder model (Sec.~\ref{sec:bgdom}).
+\item \textbf{Method.} Category-Aware Cross-Fusion (\cacf) computes a
+separate affinity per tumour category from learned soft region maps, at
+$+0.049\%$ parameters, via two identities that avoid materialising
+per-category queries (Sec.~\ref{sec:method}). It reduces exactly to global
+cross-fusion when there is one category.
+\item \textbf{Controlled evaluation.} We test \cacf{} against a
+capacity-matched single-stream U-Net, an attention-free dual-encoder
+control and global cross-fusion, on a fixed split with two seeds and in
+stratified cross-validation, with Holm-corrected tests and a grade-stratified
+analysis.
+\item \textbf{Findings.} \cacf{} purifies the attention statistics
+30--100$\times$, yet in cross-validation no fusion variant outperforms a
+plain U-Net; an apparent ET gain on the fixed split does not replicate.
+Over-called enhancement in low-grade gliomas is a shared failure mode of
+all models.
+\end{enumerate}
+
+% =====================================================================
+\section{Related Work}
+\paragraph{Multi-modal brain tumour segmentation.} U-Net-style networks
+\cite{ronneberger2015,milletari2016} with stacked modalities remain strong
+baselines; nnU-Net \cite{isensee2021} showed that careful configuration
+often outweighs architectural novelty. Transformer and large-kernel designs
+\cite{wang2021,hatamizadeh2022,hatamizadeh2022swin,lee2023,liu2022} model
+longer-range context, typically still fusing modalities at the input.
+
+\paragraph{Cross-modal fusion.} Tang et al.~\cite{tang2025} fuse PET and MR
+through dual encoders with multi-channel cross-attention at every stage, the
+design we adopt as ``global cross-fusion''. Attention gates
+\cite{oktay2018} weight skip connections within one stream.
+
+\paragraph{Region-aware fusion.} RFNet \cite{ding2021} learns region-specific
+weights to aggregate modality features for incomplete inputs; OCR
+\cite{yuan2020} aggregates context per soft object region in a single
+modality. \cacf{} differs from both: it uses soft regions to condition the
+\emph{cross-modal affinity itself}, estimating one channel-attention matrix
+per tumour category, in both directions, at every fused scale.
+
+% =====================================================================
+\section{Method}\label{sec:method}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_arch_network.pdf}
+\caption{Dual-U-Net with \cacf. Separate FLAIR and T1ce U-Net encoders
+(levels L1--L5, $32\to512$ channels) are fused at every level:
+concatenation at full resolution (L1), \cacf{} at L2--L5. Fused features
+form the skips of a shared U-Net decoder that predicts WT, TC and ET.
+Each \cacf{} block emits region maps $P$ supervised by an auxiliary loss.}
+\label{fig:network}
+\end{figure}
+
+\subsection{Backbone}
+Two U-Net encoders \cite{ronneberger2015} without weight sharing process
+FLAIR and T1ce (Fig.~\ref{fig:network}). At each level $l$ the encoder
+features $F_f^l, F_t^l\in\mathbb{R}^{C_l\times H_l\times W_l}$ are fused
+into one skip feature; L1 ($192^2$) uses concatenation followed by a
+$1\times1$ convolution and pointwise MLP, as in the full-resolution input
+skip of \cite{tang2025}; L2--L5 use the fusion block under study. A shared
+U-Net decoder ends in three sigmoid outputs (WT, TC, ET).
+
+\subsection{Global cross-fusion and where its statistics come from}
+For direction FLAIR$\leftarrow$T1ce, queries come from FLAIR and keys and
+values from T1ce: $Q,K,V\in\mathbb{R}^{c\times N}$ per head
+($c=C/h$, $N=HW$), each produced by LayerNorm, a $1\times1$ and a $3\times3$
+depthwise convolution. Channel cross-attention \cite{zamir2022,tang2025} is
+\begin{equation}
+A=\mathrm{softmax}\!\big(\tau\,\nu(Q)\,\nu(K)^{\top}\big)\in\mathbb{R}^{c\times c},
+\qquad O=AV,
+\label{eq:global}
+\end{equation}
+with $\nu$ the $\ell_2$ normalisation of each channel over pixels and $\tau$
+a learnable temperature. The affinity is a sum over pixels,
+$QK^{\top}=\sum_{n=1}^{N}\vec q_n\vec k_n^{\top}$; we take
+$w_n=\lVert\vec q_n\rVert\,\lVert\vec k_n\rVert$, the magnitude of pixel
+$n$'s rank-one term, as its contribution, and report the share of
+$\sum_n w_n$ coming from each ground-truth class (Sec.~\ref{sec:bgdom}).
+
+\subsection{Category-Aware Cross-Fusion}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_arch_cacf.pdf}
+\caption{A \cacf{} block, direction FLAIR$\leftarrow$T1ce. A region head
+predicts soft maps $P_1..P_4$; one channel affinity $A_k$ is estimated per
+category from that category's pixels, and each pixel is mixed with its own
+category's affinity. The symmetric direction shares $P$.}
+\label{fig:cacf}
+\end{figure}
+
+A region head, $P=\mathrm{softmax}\big(\mathrm{Conv}_{1\times1}([F_f;F_t])\big)
+\in[0,1]^{4\times H\times W}$, predicts soft maps for background, edema,
+necrosis and enhancing tumour ($\sum_k P_k=1$ at every pixel). For each
+category $k$,
+\begin{equation}
+A_k=\mathrm{softmax}\!\big(\tau_k\,\nu(Q\odot P_k)\,\nu(K\odot P_k)^{\top}\big),
+\label{eq:ak}
+\end{equation}
+so $A_k$ is estimated only from pixels weighted by $P_k$. Each pixel is mixed
+with its own category's affinity,
+\begin{equation}
+O=\sum_{k=1}^{4}P_k\odot(A_kV)=\sum_{k=1}^{4}A_k\,(V\odot P_k),
+\label{eq:mix}
+\end{equation}
+followed by a $1\times1$ projection and a residual connection to $F_f$. The
+same is computed for T1ce$\leftarrow$FLAIR with shared $P$; the two outputs
+are concatenated and projected to $C_l$ channels. With a single category
+($P\equiv1$), Eqs.~\eqref{eq:ak}--\eqref{eq:mix} reduce exactly to
+Eq.~\eqref{eq:global}.
+
+\paragraph{Efficient implementation.} Since $P_k$ is a per-pixel scalar,
+$(Q\odot P_k)(K\odot P_k)^{\top}=Q\,(K\odot P_k^2)^{\top}$ and
+$\lVert X\odot P_k\rVert^2=(X\odot X)\,P_k^{2\top}$, so the masked queries are
+never materialised; Eq.~\eqref{eq:mix} becomes a single batched matrix
+product over the stacked (category, channel) axis. With gradient
+checkpointing of the fusion blocks, peak training memory falls from 4.9 to
+3.0\,GiB with numerically identical outputs ($\le\!3.6\times10^{-14}$ in
+float64). \cacf{} adds 0.049\% parameters over global cross-fusion; its cost
+remains linear in $N$.
+
+\paragraph{Loss.} Per-region soft Dice plus binary cross-entropy on WT, TC
+and ET, and, for \cacf, $0.2\times$ the mean cross-entropy of the region
+logits at L2--L5 against the 4-class ground truth downsampled by nearest
+neighbour.
+
+% =====================================================================
+\section{Experimental Setup}
+\paragraph{Data.} BraTS~2020 training data \cite{menze2015,bakas2017,bakas2018}:
+369 patients (293 HGG, 76 LGG; 27 without ET, all LGG). FLAIR and T1ce are
+$z$-scored per volume over brain voxels and centre-cropped to $192^2$; an
+assertion verifies that no in-brain tumour voxel is cropped. We train on
+axial slices: all tumour-containing slices plus a fixed 20\% of tumour-free
+brain slices, with random flips and intensity jitter.
+
+\paragraph{Models.} All models share data, schedule and loss.
+\textbf{U-Net} (7.8\,M parameters) stacks both sequences at the input.
+\textbf{U-Net (wide)} (16.0\,M) is a capacity control widened to the
+dual models' size. Dual-U-Nets with fusion at L2--L5 by
+\textbf{concat} (parameter-matched MLP, 16.0\,M),
+\textbf{cross} (global cross-fusion, Eq.~\ref{eq:global}; 16.0\,M),
+\textbf{no-attn} ($A=I$, i.e.\ $O=V$; an attention-free control, 14.6\,M)
+and \textbf{\cacf} (16.05\,M). A dual UX-Net backbone \cite{lee2023} and
+an Attention U-Net \cite{oktay2018} were also evaluated on the fixed split
+(Supplementary).
+
+\paragraph{Training.} AdamW \cite{loshchilov2019} (lr $3\times10^{-4}$,
+weight decay $10^{-4}$), 1-epoch warm-up then cosine decay, batch 16,
+bf16 mixed precision, 50 epochs, single RTX~4050 laptop GPU (6\,GB).
+
+\paragraph{Protocols.} \emph{Fixed split}: patient-level 258/55/56
+(train/val/test), best epoch by validation Dice, two seeds for the key
+models, test used once. \emph{Cross-validation}: a 5-fold split stratified by
+grade and ET presence; we report the first three folds (222 patients, 16 of
+them ET-absent), fixed before any CV result was seen, with no model
+selection (last epoch).
+
+\paragraph{Evaluation.} Per-patient 3D Dice, IoU and HD95
+\cite{huttenlocher1993} against the original uncropped labels, with the
+BraTS convention (both empty: Dice 1, HD95 0; one empty: Dice 0, HD95
+373.13\,mm). Paired Wilcoxon signed-rank tests \cite{wilcoxon1945},
+\cacf{} vs.\ each model, Holm-corrected \cite{holm1979} per family;
+bootstrap 95\% CIs for mean differences. No post-processing.
+
+% =====================================================================
+\section{Results}
+
+\subsection{Global cross-attention is dominated by background}\label{sec:bgdom}
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_bg_dominance.pdf}
+\caption{Where the cross-modal affinity comes from (test set, tumour-containing
+slices). Left: in global cross-fusion, 91--96\% of $\sum_n w_n$ is contributed
+by background; tumour (WT) carries only 1.0--2.4$\times$ its pixel share
+(black ticks). Right: in \cacf, each category's affinity is drawn mostly
+from its own class (48--78\% for the tumour classes vs.\ 0.7--2.3\% pixel
+share).}
+\label{fig:bgdom}
+\end{figure}
+
+In the trained global cross-fusion model, non-tumour pixels contribute
+91.1--96.2\% of the affinity weight across levels L2--L5 and both directions
+(Fig.~\ref{fig:bgdom}); 22--55\% comes from pixels outside the brain, and
+the share grows towards the coarse levels. Tumour pixels contribute only
+1.0--2.4$\times$ their area share, so the fusion rule is effectively learned
+from healthy tissue and air. In \cacf, the affinity of each tumour category
+is 69--78\% (edema), 48--61\% (necrosis) and 58--76\% (ET) pure, a
+30--100$\times$ enrichment over the classes' pixel fractions. The region head
+reaches pooled Dice 0.72--0.78 (edema), 0.45--0.63 (necrosis) and
+0.68--0.80 (ET) against the downsampled ground truth.
+
+Two observations temper this. First, the four category affinities are only
+moderately distinct (mean pairwise cosine similarity 0.82--0.86). Second,
+attention rows are close to uniform in both models: entropy is 95--99\% of
+its maximum. Near-uniform rows make $AV$ close to a channel average of $V$,
+which motivates the attention-free control below.
+
+\subsection{Fixed split}
+\begin{table}[t]
+\caption{Fixed split, test set (56 patients, seed 42, no post-processing).
+Dice $\uparrow$ and HD95 (mm) $\downarrow$. Throughput: slices/s at batch 32.}
+\label{tab:fixed}
+\centering\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lccc ccc cc}
+\toprule
+& \multicolumn{3}{c}{Dice} & \multicolumn{3}{c}{HD95} & Params & Slices \\
+Model & WT & TC & ET & WT & TC & ET & (M) & /s \\
+\midrule
+U-Net & 0.890 & 0.836 & 0.753 & 12.18 & 9.68 & 27.70 & 7.8 & 537 \\
+U-Net (wide) & 0.889 & 0.839 & \textbf{0.791} & 18.63 & 8.73 & 13.15 & 16.0 & 280 \\
+Dual concat & \textbf{0.895} & 0.844 & 0.768 & 11.37 & \textbf{7.36} & 19.08 & 16.0 & 250 \\
+Dual cross \cite{tang2025} & 0.895 & 0.837 & 0.749 & \textbf{11.28} & 7.55 & 25.64 & 16.0 & 165 \\
+Dual \cacf{} (ours) & 0.890 & \textbf{0.851} & 0.785 & 12.90 & 7.68 & \textbf{11.72} & 16.05 & 129 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On the fixed split (Table~\ref{tab:fixed}), \cacf{} matches U-Net on WT and
+reaches the highest TC Dice. Against global cross-fusion it improves ET in
+both seeds (ET Dice $0.786\pm0.002$ vs.\ $0.751\pm0.004$; ET HD95
+$11.5\pm0.3$ vs.\ $25.9\pm0.3$\,mm), whereas U-Net varies strongly between
+seeds (ET Dice 0.753 and 0.786). Only one of 54 Holm-corrected comparisons
+is significant (WT HD95 vs.\ U-Net (wide), $p_\text{Holm}=0.029$). The ET
+difference arises entirely in LGG: on HGG all six models lie within 0.006
+ET Dice. On the 52 patients with ET, \cacf{} and cross-fusion are equal
+(0.788 vs.\ 0.787), and the difference comes from false ET in the four
+ET-absent patients (1/4 vs.\ 3/4) -- too few to support a claim.
+
+\subsection{Cross-validation}
+\begin{table}[t]
+\caption{Stratified cross-validation, \TBD{folds 0--2 (222 patients)};
+mean Dice over patients. LGG ET: ET Dice on LGG patients. False ET:
+ET-absent patients with any predicted ET. \TBD{Red values are interim
+(folds 0--1, 148 patients) and will be replaced.}}
+\label{tab:cv}
+\centering\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccccc}
+\toprule
+Model & WT & TC & ET & HGG ET & LGG ET & False ET \\
+\midrule
+U-Net & \TBD{0.891} & \TBD{0.837} & \TBD{0.751} & \TBD{0.844} & \TBD{0.384} & \TBD{9/10} \\
+U-Net (wide) & \TBD{0.893} & \TBD{0.837} & \TBD{0.757} & \TBD{0.846} & \TBD{0.408} & \TBD{8/10} \\
+Dual no-attn & \TBD{0.893} & \TBD{0.829} & \TBD{0.755} & \TBD{0.841} & \TBD{0.419} & \TBD{8/10} \\
+Dual cross & \TBD{0.890} & \TBD{0.832} & \TBD{0.763} & \TBD{0.842} & \TBD{0.451} & \TBD{7/10} \\
+Dual \cacf{} & \TBD{0.892} & \TBD{0.838} & \TBD{0.746} & \TBD{0.844} & \TBD{0.348} & \TBD{10/10} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In cross-validation (Table~\ref{tab:cv}) the five models are statistically
+indistinguishable: no comparison of \cacf{} against any other model survives
+Holm correction \TBD{(smallest $p_\text{Holm}=0.20$, folds 0--1)}, and the
+bootstrap 95\% CIs of all mean Dice differences include zero
+\TBD{(folds 0--1)}. Fold-to-fold standard deviations of mean Dice
+(\TBD{0.002--0.016}) exceed most between-model differences. The fixed-split
+ET advantage of \cacf{} over cross-fusion does not replicate: \cacf{} is
+\TBD{lower} on LGG ET Dice and predicts some ET in \TBD{all} ET-absent
+patients, although often fewer voxels than cross-fusion
+(\TBD{4 of 5 in fold 0}). The attention-free control matches global
+cross-fusion and \cacf{}, consistent with the near-uniform attention rows.
+
+\subsection{Low-grade gliomas are the shared failure mode}
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/fig_false_et.pdf}
+\caption{Predicted ET (false positives) in ET-absent test patients (all LGG)
+on the fixed split, for U-Net, Dual cross and Dual \cacf.}
+\label{fig:falseet}
+\end{figure}
+
+All 27 ET-absent patients in BraTS~2020 are LGG. On HGG every model reaches
+ET Dice $\approx$0.84 \TBD{(0.841--0.846)}, whereas on LGG ET Dice falls to
+\TBD{0.35--0.45}, and every model predicts enhancement in most ET-absent
+cases (Fig.~\ref{fig:falseet}). Because a single ET-absent patient changes
+mean ET Dice by $1/n$ and mean HD95 by $373/n$\,mm, small differences in
+false-ET counts dominate ET averages; ET results on BraTS should therefore
+be reported stratified by grade and ET presence.
+
+% =====================================================================
+\section{Discussion}
+\paragraph{Why purer statistics do not help.} \cacf{} does what it was
+designed to do: each category's affinity is drawn mostly from its own class
+(Fig.~\ref{fig:bgdom}), and its region maps recover edema, necrosis and the
+enhancing rim (Supplementary). The segmentation is nonetheless unchanged.
+Our measurements suggest why: the learned attention rows are close to
+uniform, so the attention acts approximately as channel averaging, and
+removing it altogether (no-attn) costs nothing. In this regime, which
+statistics the affinity is estimated from matters little, because the
+affinity itself carries little information.
+
+\paragraph{Implications.} Gains attributed to cross-modal attention should be
+checked against (i) an attention-free control with the same encoders,
+(ii) a capacity-matched single-stream baseline and (iii) multi-fold,
+grade-stratified evaluation. On our fixed split alone, \cacf{} would have
+appeared to improve ET over global cross-fusion by 0.035 Dice in two seeds;
+cross-validation shows this was a property of four patients.
+
+\paragraph{Limitations.} 2D axial slices; two of four MRI sequences; one
+dataset; three of five CV folds and two seeds on the fixed split due to a
+single 6\,GB GPU; no nnU-Net \cite{isensee2021} baseline. Whether attention
+becomes less uniform in 3D, with four sequences or longer training is open.
+
+% =====================================================================
+\section{Conclusion}
+Global channel cross-attention between FLAIR and T1ce encoders is estimated
+almost entirely from background. Category-Aware Cross-Fusion removes this
+imbalance at negligible cost and makes fusion interpretable through
+learned region maps, but, under controlled cross-validation, neither it nor
+global cross-attention outperforms a plain U-Net. We release code, splits
+and per-patient results \TODO{repository URL} to support controlled
+evaluation of fusion modules.
+
+\paragraph{Reproducibility.} Patient-level splits (\texttt{split.json},
+\texttt{cv\_folds.json}), seeds, all per-patient results and the scripts
+that generate every number and figure are version-controlled. PyTorch 2.14.1
+(CUDA 13.0/13.2 builds); differences between builds are at the level of
+run-to-run GPU non-determinism.
+
+\bibliographystyle{splncs04}
+\bibliography{refs}
+\end{document}
